@@ -11,10 +11,10 @@ export default async function Policy({ params }: { params: { slug: string } }) {
   if (!p) notFound();
   const b = await getBusiness();
   return (
-    <div className="wrap max-w-3xl py-12">
-      <nav className="mb-6 flex flex-wrap gap-2 text-sm">{Object.entries(POLICIES).map(([k, v]) => <Link key={k} href={`/policies/${k}`} className={`chip ${k === params.slug ? 'chip-on' : ''}`}>{v.title}</Link>)}</nav>
-      <h1 className="text-4xl font-bold">{p.title}</h1>
-      <div className="mt-8 space-y-6">{p.body(b).map(([h, t]) => <section key={h}><h2 className="text-lg font-semibold">{h}</h2><p className="prose-p mt-1 text-ink-soft">{t}</p></section>)}</div>
+    <div className="wrap max-w-3xl py-8 lg:py-14">
+      <h1 className="text-[2.1rem] sm:text-[2.6rem]">{p.title}</h1>
+      <div className="mt-8 space-y-7">{p.body(b).map(([h, t]) => <section key={h}><h2 className="text-lg">{h}</h2><p className="mt-1 text-ink-soft">{t}</p></section>)}</div>
+      <nav aria-label="Other policies" className="mt-12 flex flex-wrap gap-x-7 gap-y-2 border-t border-line pt-6">{Object.entries(POLICIES).filter(([k]) => k !== params.slug).map(([k, v]) => <Link key={k} href={`/policies/${k}`} className="font-semibold text-sky-700 hover:underline">{v.title}</Link>)}</nav>
     </div>
   );
 }

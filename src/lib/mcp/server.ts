@@ -24,11 +24,13 @@ export const bearer = (req: Request) => req.headers.get('authorization')?.replac
 /* ---------- MCP over HTTP (JSON-RPC 2.0, stateless Streamable HTTP) ---------- */
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INSTRUCTIONS = `Paconia is a short-run print and packaging studio in Perundurai, Tamil Nadu (labels, stickers, boxes, pouches, cards, laser-cut pieces).
+const INSTRUCTIONS = `Paconia is a short-run print and packaging studio in Perundurai, Tamil Nadu (labels, stickers, boxes, labelled pouches, cards, engraved and laser-cut pieces, customised photo frames).
 You act as one Paconia team member; their role decides what you can see and do, and every change is logged.
 Start with business_overview. Use list_products for product slugs, sizes, material codes and finishes, then price_product before quoting.
 Money is Indian rupees; prices are before GST unless a field says with_gst. Dates are YYYY-MM-DD, India time.
-Quotes expire on their own after their validity; renew_quote re-prices them at today's rates. Ask the person before cancelling orders or recording payments.`;
+Quotes expire on their own after their validity; renew_quote re-prices them at today's rates.
+Orders follow fixed rules: nothing is printed until the artwork is approved and the payment rule is met, and goods leave only when paid (unless the customer is on account). get_order tells you the next step.
+customer_link is the customer's private page: share it only with that customer. Ask the person before cancelling orders, recording payments or refunds, or making invoices and credit notes.`;
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 const ok = (id: Rpc['id'], result: unknown) => ({ jsonrpc: '2.0', id: id ?? null, result });
@@ -39,7 +41,7 @@ function toolList(c: Ctx) {
     const schema = zodToJsonSchema(t.input, { target: 'jsonSchema7', $refStrategy: 'none' }) as Record<string, unknown>;
     delete schema.$schema;
     if (schema.type !== 'object') { schema.type = 'object'; }
-    return { name: t.name, title: t.title, description: t.description, inputSchema: schema, annotations: { readOnlyHint: !t.write, destructiveHint: t.name === 'update_order', openWorldHint: false } };
+    return { name: t.name, title: t.title, description: t.description, inputSchema: schema, annotations: { readOnlyHint: !t.write, destructiveHint: ['update_order', 'record_refund', 'make_credit_note'].includes(t.name), openWorldHint: false } };
   });
 }
 
@@ -48,7 +50,7 @@ async function handleOne(m: Rpc, c: Ctx) {
   switch (m.method) {
     case 'initialize': {
       const want = String(m.params?.protocolVersion || '');
-      return ok(m.id, { protocolVersion: VERSIONS.includes(want) ? want : VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'paconia', title: 'Paconia', version: '1.0.0' }, instructions: INSTRUCTIONS });
+      return ok(m.id, { protocolVersion: VERSIONS.includes(want) ? want : VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'paconia', title: 'Paconia', version: '2.0.0' }, instructions: INSTRUCTIONS });
     }
     case 'notifications/initialized': case 'notifications/cancelled': return null;
     case 'ping': return ok(m.id, {});
@@ -73,7 +75,7 @@ async function handleOne(m: Rpc, c: Ctx) {
 
 export async function mcpPost(req: Request, rawKey: string | null) {
   const c = await keyContext(rawKey);
-  if (!c) return NextResponse.json(err(null, -32001, 'Missing or invalid Paconia API key. Create one in Desk → Setup → AI & API access.'), { status: 401, headers: { 'WWW-Authenticate': 'Bearer realm="paconia"' } });
+  if (!c) return NextResponse.json(err(null, -32001, 'Missing or invalid Paconia API key. Create one in Desk → Settings → AI access.'), { status: 401, headers: { 'WWW-Authenticate': 'Bearer realm="paconia"' } });
   let body: unknown;
   try { body = await req.json(); } catch { return NextResponse.json(err(null, -32700, 'Parse error'), { status: 400 }); }
   const batch = Array.isArray(body);

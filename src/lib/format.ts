@@ -31,18 +31,38 @@ export function ago(d: Date | string) {
 }
 
 export const plural = (n: number, w: string, p?: string) => `${n} ${n === 1 ? w : p || w + 's'}`;
+const MANY: Record<string, string> = { sheet: 'sheets', roll: 'rolls', set: 'sets', box: 'boxes', bottle: 'bottles', kit: 'kits', pack: 'packs' };
+/** Unit of a stock item, in the right number: 1 sheet, 2 sheets, 1 pc. */
+export const units = (n: number, uom?: string | null) => (!uom ? '' : Math.abs(n) === 1 ? (uom === 'pcs' ? 'pc' : uom) : MANY[uom] || uom);
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400000);
 
-/** Adds working days (Mon–Sat; Paconia works six days). */
+const IST = 5.5 * 3600000;
+
+/** Adds working days in India time (Mon–Sat; Paconia works six days). */
 export function addWorkingDays(d: Date, n: number) {
-  const x = new Date(d);
-  let left = n;
+  const x = new Date(d.getTime() + IST);
+  let left = Math.max(0, Math.ceil(n));
   while (left > 0) {
-    x.setDate(x.getDate() + 1);
-    if (x.getDay() !== 0) left--;
+    x.setUTCDate(x.getUTCDate() + 1);
+    if (x.getUTCDay() !== 0) left--;
   }
-  return x;
+  return new Date(x.getTime() - IST);
 }
+/** Last second of a day in India time, so a quote valid "till the 12th" works for all of the 12th. */
+export function endOfDay(d: Date) {
+  const x = new Date(d.getTime() + IST);
+  return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate(), 23, 59, 59) - IST);
+}
+export function startOfDay(d: Date) {
+  const x = new Date(d.getTime() + IST);
+  return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate()) - IST);
+}
+/** Whole days from now until a date, by India calendar days (0 = today, negative = past). */
+export const daysUntil = (d: Date) => Math.round((startOfDay(d).getTime() - startOfDay(new Date()).getTime()) / 86400000);
+/** A date typed as YYYY-MM-DD, as midday India time. */
+export const fromDateInput = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(v + 'T12:00:00+05:30') : null);
+/** Last ten digits of a phone number, for matching. */
+export const phone10 = (p?: string | null) => (p || '').replace(/\D/g, '').slice(-10);
 
 export const slugify = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 80);
 export const titleCase = (s: string) => s.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());

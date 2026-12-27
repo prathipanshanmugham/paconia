@@ -1,88 +1,30 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { DESIGN_FOR_SHAPE, bumpFor, canvas, drawArt, paintSurface, surfaceOf, type Design, type Surface } from './textures';
+import { DESIGN_FOR_SHAPE, canvas, drawArt, drawEngraving, engraveInk, fitText, paintSurface, surfaceOf, type Design, type Surface } from './textures';
+import { PX, capOf, circle, glossy, metal, plain, printed, rim, rrect, shadowy, shine, slab, spot, stock, streak, tex } from './kit';
+import { photoFrame } from './frame3d';
+import { FRAME_FONTS, type FrameConfig, type FrameSize, type FrameSpec } from '@/lib/frames';
 
 /* Units: 1 = 1 cm. Product sizes come in mm. */
 
 export type MockupSpec = {
-  shape: string; w: number; h: number; d?: number; round?: boolean;
+  shape: string; w: number; h: number; d?: number; round?: boolean; hex?: boolean;
   material?: string; finish?: string; logo?: HTMLImageElement | null; design?: Design;
+  /** Label size on a pouch, mm. */
+  lw?: number; lh?: number;
+  /** Add-ons chosen, so the picture matches the order. Left out = show the product fully dressed, for catalogue pictures. */
+  extras?: string[];
+  /** Words typed for engraved and laser-cut products. */
+  words?: { text1?: string; text2?: string; font?: string };
+  /** Photo frames: options, chosen size and the pictures (null = nothing added in that place yet). */
+  frame?: { cfg: FrameConfig; size: FrameSize; spec: FrameSpec }; photos?: (HTMLImageElement | null)[];
 };
 
-const PX = 64; // texture pixels per cm
-
-function tex(c: HTMLCanvasElement) {
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
-  return t;
-}
-function printed(wCm: number, hCm: number, surface: Surface, base: string, design: Design, logo?: HTMLImageElement | null, face: 'front' | 'side' | 'back' = 'front', seed = 7) {
-  const cap = 1600, s = Math.min(PX, cap / Math.max(wCm, hCm));
-  const c = canvas(wCm * s, hCm * s), ctx = c.getContext('2d')!;
-  paintSurface(ctx, c.width, c.height, surface, base, seed);
-  drawArt(ctx, c.width, c.height, design, surface, logo, face);
-  return tex(c);
-}
-function plain(surface: Surface, base: string, seed = 11) {
-  const c = canvas(512, 512); paintSurface(c.getContext('2d')!, 512, 512, surface, base, seed);
-  const t = tex(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
-}
-function bump(surface: Surface, repeat = 4) {
-  const t = new THREE.CanvasTexture(bumpFor(surface)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); return t;
-}
-
-/** A believable physical material for a print surface + finish. */
-export function stock(surface: Surface, base: string, finish: string | undefined, map?: THREE.Texture | null): THREE.MeshPhysicalMaterial {
-  const gloss = finish === 'gloss', soft = finish === 'soft', matte = finish === 'matte';
-  const m = new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: map || null, roughness: 0.85, metalness: 0 });
-  switch (surface) {
-    case 'kraft': case 'whitekraft': m.roughness = 0.95; m.bumpMap = bump(surface, 3); m.bumpScale = 0.6; break;
-    case 'textured': m.roughness = 0.95; m.bumpMap = bump('textured', 5); m.bumpScale = 0.8; break;
-    case 'silver': m.metalness = 0.85; m.roughness = 0.28; break;
-    case 'holo': m.metalness = 0.55; m.roughness = 0.2; m.iridescence = 1; m.iridescenceIOR = 1.6; m.iridescenceThicknessRange = [200, 900]; break;
-    case 'black': m.roughness = 0.6; break;
-    case 'clear': m.transparent = true; m.roughness = 0.15; m.clearcoat = 1; m.clearcoatRoughness = 0.05; break;
-    case 'acrylic-clear': Object.assign(m, { transparent: true, opacity: 0.18, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1, envMapIntensity: 1.6, depthWrite: false }); break;
-    case 'acrylic': m.roughness = 0.08; m.clearcoat = 1; m.clearcoatRoughness = 0.03; break;
-    case 'mirror-gold': m.metalness = 1; m.roughness = 0.12; m.color.set('#e2b75a'); break;
-    case 'mirror-silver': m.metalness = 1; m.roughness = 0.08; m.color.set('#e7eaee'); break;
-    case 'mdf': case 'ply': m.roughness = 0.82; m.bumpMap = bump(surface, 2); m.bumpScale = 0.3; break;
-    case 'leather': m.roughness = 0.58; m.sheen = 0.35; m.sheenRoughness = 0.5; m.sheenColor = new THREE.Color('#ffe2c4'); m.bumpMap = bump('leather', 6); m.bumpScale = 0.5; break;
-    default: m.roughness = 0.78;
-  }
-  if (['paper', 'card', 'pp', 'kraft', 'whitekraft', 'textured', 'black', 'clear'].includes(surface)) {
-    if (gloss) { m.roughness = 0.35; m.clearcoat = 0.9; m.clearcoatRoughness = 0.08; }
-    if (matte) { m.roughness = 0.7; }
-    if (soft) { m.roughness = 0.92; m.sheen = 0.5; m.sheenRoughness = 0.9; m.sheenColor = new THREE.Color('#ffffff'); }
-    if (surface === 'pp') { m.roughness = gloss ? 0.3 : 0.5; m.clearcoat = Math.max(m.clearcoat, 0.4); }
-  }
-  return m;
-}
-const metal = (color = '#c9ccd1', rough = 0.3) => new THREE.MeshPhysicalMaterial({ color, metalness: 1, roughness: rough });
-const glossy = (color: string, rough = 0.35) => new THREE.MeshPhysicalMaterial({ color, roughness: rough, clearcoat: 0.5 });
-
-function shadowy(o: THREE.Object3D) { o.traverse((c) => { if ((c as THREE.Mesh).isMesh && !c.userData.noCast) { c.castShadow = true; c.receiveShadow = true; } }); return o; }
-
-/** A flat extruded piece (sticker, tag, card…) whose top face carries `top`. Lies in XZ, top facing +Y. */
-function slab(shape: THREE.Shape, depth: number, top: THREE.Material, side: THREE.Material) {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 48 });
-  g.computeBoundingBox();
-  const bb = g.boundingBox!, uv = g.attributes.uv as THREE.BufferAttribute, pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) - bb.min.x) / (bb.max.x - bb.min.x), (pos.getY(i) - bb.min.y) / (bb.max.y - bb.min.y));
-  const mesh = new THREE.Mesh(g, [top, side]);
-  mesh.rotation.x = -Math.PI / 2; // shape XY -> ground XZ, extrusion goes up
-  const grp = new THREE.Group(); grp.add(mesh); return grp;
-}
-function rrect(w: number, h: number, r: number) {
-  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
-  r = Math.min(r, w / 2, h / 2);
-  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
-  return s;
-}
-function circle(r: number) { const s = new THREE.Shape(); s.absarc(0, 0, r, 0, Math.PI * 2, false); return s; }
-
 /* ---------------- product builders ---------------- */
+
+export { loadFonts } from './textures';
+const has = (p: MockupSpec, code: string) => !p.extras || p.extras.includes(code);
+const fontOf = (p: MockupSpec) => (p.words?.font ? FRAME_FONTS[p.words.font] : undefined);
 
 function jarWithLabel(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const lw = p.w / 10, lh = p.h / 10;
@@ -98,8 +40,8 @@ function jarWithLabel(p: MockupSpec, sf: { surface: Surface; base: string }) {
   g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 96), glass));
   const oil = new THREE.MeshPhysicalMaterial({ color: '#e8a91c', emissive: '#5a3300', emissiveIntensity: 0.25, roughness: 0.18, clearcoat: 0.6 });
   const fill = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.94, R * 0.9, H * 0.8, 72), oil); fill.position.y = H * 0.41; g.add(fill);
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.88, R * 0.88, H * 0.12, 72), metal('#c7a14a', 0.32)); lid.position.y = H * 1.04; g.add(lid);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.86, R * 0.88, 0.05, 72), metal('#d8b65e', 0.22)); top.position.y = H * 1.1; g.add(top);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.88, R * 0.88, H * 0.12, 72), metal('#e0bd66', 0.34)); lid.position.y = H * 1.04; g.add(lid);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.86, R * 0.88, 0.05, 72), metal('#ecca78', 0.26)); top.position.y = H * 1.1; g.add(top);
   // label: a curved strip on the jar; round labels get a circular cut-out
   const arc = Math.min(lw / R, Math.PI * 1.9);
   const t = printed(lw, lh, sf.surface, sf.base, p.design || 'oil', p.logo);
@@ -109,22 +51,33 @@ function jarWithLabel(p: MockupSpec, sf: { surface: Surface; base: string }) {
   if (alpha) { lm.alphaMap = alpha; lm.transparent = true; lm.alphaTest = 0.5; }
   const label = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.012, R * 1.012, lh, 128, 1, true, -arc / 2, arc), lm);
   label.position.y = H * 0.44; label.rotation.y = Math.PI / 2 * 0; g.add(label);
-  g.rotation.y = -0.18; // label turned towards the default camera
+  g.rotation.y = -0.18; g.add(spot(R * 1.9, R * 1.9, { round: true, halo: 1.6, dark: 0.55 })); // label turned towards the default camera
   return g;
 }
 
+/** Artwork with an even white edge, cut to its own outline, the way die-cut stickers are made. */
+function dieCut(w: number, h: number, sf: { surface: Surface; base: string }, logo?: HTMLImageElement | null, round?: boolean) {
+  const k = Math.min(PX * 1.6, 1100 / Math.max(w, h)), c = canvas(w * k, h * k), x = c.getContext('2d')!, m = Math.min(c.width, c.height), edge = m * 0.045;
+  const art = canvas(c.width, c.height), a = art.getContext('2d')!;
+  if (logo) { const s = Math.min((c.width - 2 * edge - 2) / logo.width, (c.height - 2 * edge - 2) / logo.height); a.drawImage(logo, (c.width - logo.width * s) / 2, (c.height - logo.height * s) / 2, logo.width * s, logo.height * s); }
+  else { a.beginPath(); round || Math.abs(w - h) < 0.1 ? a.arc(c.width / 2, c.height / 2, m / 2 - edge, 0, Math.PI * 2) : a.roundRect(edge, edge, c.width - 2 * edge, c.height - 2 * edge, m * 0.2); a.clip(); a.fillStyle = '#b4532a'; a.fillRect(0, 0, c.width, c.height); drawArt(a, c.width, c.height, 'sticker', sf.surface, null); }
+  // white backing: the artwork's silhouette, grown outwards
+  const sil = canvas(c.width, c.height), z = sil.getContext('2d')!; z.drawImage(art, 0, 0); z.globalCompositeOperation = 'source-in'; z.fillStyle = sf.surface === 'kraft' ? sf.base : '#ffffff'; z.fillRect(0, 0, c.width, c.height);
+  for (let i = 0; i < 40; i++) { const t = (i / 40) * Math.PI * 2; x.drawImage(sil, Math.cos(t) * edge * 0.9, Math.sin(t) * edge * 0.9); }
+  x.drawImage(sil, 0, 0); x.drawImage(art, 0, 0);
+  return { c, k };
+}
 function stickers(p: MockupSpec, sf: { surface: Surface; base: string }) {
-  const w = p.w / 10, h = p.h / 10, g = new THREE.Group();
-  const shape = p.round ? circle(w / 2) : rrect(w, h, Math.min(w, h) * 0.18);
-  const c = canvas(w * PX, h * PX), x = c.getContext('2d')!;
-  x.fillStyle = '#ffffff'; x.fillRect(0, 0, c.width, c.height);
-  const inset = Math.min(c.width, c.height) * 0.06;
-  x.save(); x.beginPath(); p.round ? x.arc(c.width / 2, c.height / 2, c.width / 2 - inset, 0, Math.PI * 2) : x.roundRect(inset, inset, c.width - 2 * inset, c.height - 2 * inset, Math.min(c.width, c.height) * 0.14); x.clip();
-  paintSurface(x, c.width, c.height, sf.surface === 'clear' ? 'paper' : sf.surface, sf.base); drawArt(x, c.width, c.height, p.design || 'sticker', sf.surface, p.logo); x.restore();
-  const top = stock(sf.surface === 'clear' ? 'pp' : sf.surface, sf.base, p.finish || 'gloss', tex(c));
-  const side = new THREE.MeshStandardMaterial({ color: '#f4f4f2', roughness: 0.6 });
-  const poses = [[0, 0, -0.2], [w * 0.85, -h * 0.25, 0.5], [-w * 0.75, h * 0.35, -0.7]];
-  poses.forEach(([px, pz, ry], i) => { const s = slab(shape, 0.025, top, side); s.position.set(px, i * 0.012, pz); s.rotation.y = ry; g.add(s); });
+  const w = p.w / 10, h = p.h / 10, g = new THREE.Group(), { c } = dieCut(w, h, sf, p.logo, p.round), map = tex(c);
+  // its shadow has the same outline
+  const pad = 1.18, sc = canvas(c.width * pad * 0.5, c.height * pad * 0.5), x = sc.getContext('2d')!; x.shadowColor = '#0b1a20'; x.shadowBlur = Math.min(sc.width, sc.height) * 0.05; x.shadowOffsetX = 3000; x.drawImage(c, (sc.width - c.width / 2) / 2 - 3000, (sc.height - c.height / 2) / 2, c.width / 2, c.height / 2);
+  const shade = tex(sc), top = stock(sf.surface === 'clear' ? 'pp' : sf.surface, sf.base, p.finish || 'gloss', map); top.transparent = true; top.alphaTest = 0.4;
+  const poses = [[0, 0, -0.16], [w * 0.92, -h * 0.34, 0.42], [-w * 0.86, h * 0.42, -0.62]];
+  poses.forEach(([px, pz, ry], i) => {
+    const s = new THREE.Group(), face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), top), sh = new THREE.Mesh(new THREE.PlaneGeometry(w * pad, h * pad), new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false, opacity: 0.45 }));
+    face.rotation.x = sh.rotation.x = -Math.PI / 2; face.position.y = 0.05; sh.position.set(-0.07, 0.01, 0.06); face.userData.noCast = sh.userData.noCast = sh.userData.noFrame = true; sh.renderOrder = -1; s.add(face, sh);
+    s.position.set(px, (2 - i) * 0.09, pz); s.rotation.y = ry; g.add(s);
+  });
   return g;
 }
 
@@ -152,7 +105,7 @@ function box(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const g = new THREE.Group(); g.add(m);
   // tuck line on the lid
   const line = new THREE.Mesh(new THREE.BoxGeometry(L * 0.96, 0.004, 0.01), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.18 })); line.position.set(0, H + 0.002, W / 2 - 0.25); g.add(line);
-  g.rotation.y = -0.45;
+  g.rotation.y = -0.45; g.add(spot(L, W, { halo: 1.5, dark: 0.55 }));
   return g;
 }
 
@@ -165,7 +118,7 @@ function sleeve(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const hidden = new THREE.MeshBasicMaterial({ visible: false });
   const s = new THREE.Mesh(new THREE.BoxGeometry(sw, H + 0.06, W + 0.06), [hidden, hidden, art(sw, W, 'front'), art(sw, W, 'side'), art(sw, H, 'side'), art(sw, H, 'back')]);
   s.position.y = H / 2; g.add(s);
-  g.rotation.y = -0.5; g.rotation.x = 0;
+  g.rotation.y = -0.5; g.add(spot(L, W, { halo: 1.4, dark: 0.5 }));
   return g;
 }
 
@@ -177,9 +130,11 @@ function hangTags(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const top = stock(sf.surface, sf.base, p.finish, printed(w, h, sf.surface, sf.base, p.design || 'tag', p.logo));
   const edge = new THREE.MeshStandardMaterial({ color: sf.surface === 'kraft' ? '#b8905f' : '#efeae0', roughness: 0.9 });
   const twine = new THREE.MeshStandardMaterial({ color: '#c9b08a', roughness: 1 });
-  [[0, 0, -0.15], [w * 0.65, -h * 0.12, 0.35]].forEach(([px, pz, ry], i) => {
-    const t = slab(s, 0.045, top, edge); t.position.set(px, i * 0.05, pz); t.rotation.y = ry; g.add(t);
-    const hy = h / 2 - c * 0.9;
+  const hy = h / 2 - c * 0.9, hr = Math.min(w, h) * 0.05;
+  [[0, 0, -0.12], [w * 0.82, -h * 0.16, 0.34]].forEach(([px, pz, ry], i) => {
+    const t = slab(s, 0.045, top, edge); t.position.set(px, (1 - i) * 0.05, pz); t.rotation.y = ry; g.add(t);
+    if (has(p, 'eyelet')) { const e = new THREE.Mesh(new THREE.TorusGeometry(hr * 1.25, hr * 0.42, 12, 40), metal('#e2c27a', 0.28)); e.rotation.x = Math.PI / 2; e.scale.z = 0.6; e.position.set(0, 0.05, -hy); t.add(e); }
+    if (!has(p, 'string')) return;
     const pts = [new THREE.Vector3(0, 0.06, -hy), new THREE.Vector3(0.6, 0.15, -hy - 1.2), new THREE.Vector3(-0.4, 0.1, -hy - 3), new THREE.Vector3(1.4, 0.05, -hy - 4.5), new THREE.Vector3(2.6, 0.03, -hy - 5.4)];
     const str = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.045, 8), twine);
     const sg = new THREE.Group(); sg.add(str); sg.position.copy(t.position); sg.rotation.y = ry; g.add(sg);
@@ -189,73 +144,85 @@ function hangTags(p: MockupSpec, sf: { surface: Surface; base: string }) {
 
 function cards(p: MockupSpec, sf: { surface: Surface; base: string }, kind: 'card' | 'bizcard' | 'invite') {
   const w = p.w / 10, h = p.h / 10, g = new THREE.Group();
-  const shape = p.round || kind === 'bizcard' && p.round ? rrect(w, h, Math.min(w, h) * 0.12) : rrect(w, h, 0.03);
+  const shape = p.round || (p.extras?.includes('corners') && kind === 'bizcard') ? rrect(w, h, Math.min(w, h) * 0.12) : rrect(w, h, 0.03);
+  if (kind === 'invite' && p.extras?.includes('lace')) { // a row of small cut-outs along every edge
+    const step = 0.55, m = 0.42, put = (x: number, y: number, r: number) => { const q = new THREE.Path(); q.absarc(x, y, r, 0, Math.PI * 2, true); shape.holes.push(q); };
+    const nx = Math.round((w - 2 * m) / step), ny = Math.round((h - 2 * m) / step);
+    for (let i = 0; i <= nx; i++) for (const y of [-h / 2 + m, h / 2 - m]) put(-w / 2 + m + ((w - 2 * m) * i) / nx, y, i % 2 ? 0.1 : 0.17);
+    for (let i = 1; i < ny; i++) for (const x of [-w / 2 + m, w / 2 - m]) put(x, -h / 2 + m + ((h - 2 * m) * i) / ny, i % 2 ? 0.1 : 0.17);
+  }
   const design: Design = p.design || (kind === 'bizcard' ? 'card' : kind === 'invite' ? 'wedding' : 'thanks');
   const front = stock(sf.surface, sf.base, p.finish, printed(w, h, sf.surface, sf.base, design, p.logo, 'front'));
   const back = stock(sf.surface, sf.base, p.finish, printed(w, h, sf.surface, sf.base, design, null, 'back'));
   const edge = new THREE.MeshStandardMaterial({ color: sf.surface === 'black' ? '#202022' : sf.surface === 'kraft' ? '#b98b5c' : '#f3f2ee', roughness: 0.85 });
   const t = 0.035;
+  if (kind === 'invite' && !has(p, 'envelope')) {
+    const a = slab(shape, t, front, edge), b = slab(shape, t, back, edge); b.position.set(w * 0.55, 0, -h * 0.1); b.rotation.y = 0.26; a.position.y = 0.05; a.rotation.y = -0.1; g.add(b, a); return g;
+  }
   if (kind === 'invite') {
     const ew = w * 1.06, eh = h * 1.06;
-    const env = stock('paper', '#efe6d4', 'none', plain('textured', '#efe6d4'));
-    const e = slab(rrect(ew, eh, 0.05), 0.06, env, new THREE.MeshStandardMaterial({ color: '#e5dac5', roughness: 0.9 })); e.position.set(w * 0.25, 0, -h * 0.18); e.rotation.y = 0.18; g.add(e);
-    const flap = new THREE.Shape(); flap.moveTo(-ew / 2, 0); flap.lineTo(ew / 2, 0); flap.lineTo(0, -eh * 0.45); flap.closePath();
-    const f = slab(flap, 0.01, env, env); f.position.set(w * 0.25, 0.065, -h * 0.18 - eh / 2 * Math.cos(0.18) + 0.0); f.rotation.y = 0.18; g.add(f);
-    const c1 = slab(shape, t, front, edge); c1.position.set(-w * 0.12, 0.08, h * 0.08); c1.rotation.y = -0.12; g.add(c1);
+    const ec = canvas(ew * PX, eh * PX), x = ec.getContext('2d')!, W = ec.width, EH = ec.height; paintSurface(x, W, EH, 'textured', '#ecdfc6', 17);
+    // folded sides and the pointed flap of a real envelope
+    x.strokeStyle = 'rgba(96,74,40,0.35)'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, EH); x.lineTo(W * 0.47, EH * 0.52); x.lineTo(W * 0.53, EH * 0.52); x.lineTo(W, EH); x.stroke();
+    x.save(); x.shadowColor = 'rgba(60,42,16,0.5)'; x.shadowBlur = W * 0.02; x.shadowOffsetY = W * 0.006; x.fillStyle = '#f0e4cc'; x.beginPath(); x.moveTo(-10, -10); x.lineTo(W + 10, -10); x.lineTo(W + 10, 0); x.lineTo(W * 0.54, EH * 0.56); x.quadraticCurveTo(W / 2, EH * 0.6, W * 0.46, EH * 0.56); x.lineTo(-10, 0); x.fill(); x.restore();
+    const env = stock('textured', '#ecdfc6', 'none', tex(ec)), e = slab(rrect(ew, eh, 0.08), 0.06, env, new THREE.MeshStandardMaterial({ color: '#dccba9', roughness: 0.9 })); e.position.set(w * 0.42, 0, -h * 0.13); e.rotation.y = 0.2; g.add(e);
+    const c1 = slab(shape, t, front, edge); c1.position.set(-w * 0.16, 0.07, h * 0.06); c1.rotation.y = -0.12; g.add(c1);
     return g;
   }
   const n = kind === 'bizcard' ? 14 : 6;
-  for (let i = 0; i < n; i++) { const c = slab(shape, t, i === n - 1 ? front : back, edge); c.position.set((i % 2) * 0.03, i * t, (i % 3) * 0.02); c.rotation.y = -0.15 + (i % 3) * 0.006; g.add(c); }
+  for (let i = 0; i < n; i++) { const c = slab(shape, t, i === n - 1 ? front : back, edge, i === 0); c.position.set((i % 2) * 0.03, i * t, (i % 3) * 0.02); c.rotation.y = -0.15 + (i % 3) * 0.006; g.add(c); }
   const flipped = slab(shape, t, kind === 'bizcard' ? back : front, edge); flipped.position.set(w * 0.95, 0, h * 0.35); flipped.rotation.y = 0.32; g.add(flipped);
   return g;
 }
 
+/** A plain zip pouch, filled, with a printed label stuck on. */
 function pouch(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const W = p.w / 10, H = p.h / 10, D = (p.d || p.w * 0.45) / 10, g = new THREE.Group();
-  const seg = 48;
-  const panel = (map: THREE.Texture, sign: 1 | -1) => {
-    const geo = new THREE.PlaneGeometry(W, H, seg, seg);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const u = pos.getX(i) / W + 0.5, v = pos.getY(i) / H + 0.5;
-      const across = Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2));
-      const seal = v > 0.86 ? 0 : v > 0.7 ? (0.86 - v) / 0.16 : 1;
-      const bulge = (0.35 + 0.65 * (1 - v)) * seal;
-      pos.setZ(i, sign * (D / 2) * across * bulge + sign * 0.02);
-      pos.setY(i, pos.getY(i) + H / 2);
-    }
-    geo.computeVertexNormals();
-    const m = stock(sf.surface, sf.base, p.finish || 'matte', map); m.side = THREE.DoubleSide;
-    const mesh = new THREE.Mesh(geo, m); if (sign < 0) mesh.rotation.y = Math.PI; return mesh;
+  const swell = (u: number, v: number) => { // u, v from 0 to 1 across the pouch
+    const across = Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)), seal = v > 0.84 ? 0 : v > 0.62 ? 0.5 + 0.5 * Math.cos(((v - 0.62) / 0.22) * Math.PI) : 1;
+    return (D / 2) * across * (0.42 + 0.58 * Math.pow(1 - v, 0.7)) * seal + 0.02;
   };
-  const art = (f: 'front' | 'back') => {
-    const c = canvas(W * PX, H * PX), x = c.getContext('2d')!;
-    paintSurface(x, c.width, c.height, sf.surface, sf.base);
-    x.save(); x.translate(0, c.height * 0.16); drawArt(x, c.width, c.height * 0.84, p.design || 'spice', sf.surface, f === 'front' ? p.logo : null, f); x.restore();
-    x.strokeStyle = 'rgba(0,0,0,0.18)'; x.lineWidth = c.height * 0.004; x.beginPath(); x.moveTo(0, c.height * 0.1); x.lineTo(c.width, c.height * 0.1); x.stroke();
-    x.fillStyle = 'rgba(0,0,0,0.25)'; x.beginPath(); x.moveTo(0, c.height * 0.055); x.lineTo(c.width * 0.025, c.height * 0.065); x.lineTo(0, c.height * 0.075); x.fill();
-    x.beginPath(); x.moveTo(c.width, c.height * 0.055); x.lineTo(c.width * 0.975, c.height * 0.065); x.lineTo(c.width, c.height * 0.075); x.fill();
-    return tex(c);
+  const sheet = (w: number, h: number, y0: number, off: number, mat: THREE.Material) => {
+    const geo = new THREE.PlaneGeometry(w, h, 56, 56), pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i) + h / 2 + y0; pos.setY(i, y); pos.setZ(i, swell(x / W + 0.5, y / H) + off); }
+    geo.computeVertexNormals(); return new THREE.Mesh(geo, mat);
   };
-  g.add(panel(art('front'), 1));
-  const back = panel(art('back'), 1); back.rotation.y = Math.PI; g.add(back);
-  const gus = new THREE.Mesh(new THREE.CircleGeometry(1, 48), stock(sf.surface, sf.base, 'none', plain(sf.surface, sf.base))); gus.scale.set(W / 2, D / 2 * 0.36 * 1.0, 1); gus.rotation.x = -Math.PI / 2; gus.position.y = 0.01;
-  gus.scale.set(W / 2, D / 2, 1); g.add(gus);
-  g.rotation.y = -0.35;
+  const skin = () => {
+    const c = canvas(W * PX, H * PX), x = c.getContext('2d')!; paintSurface(x, c.width, c.height, sf.surface, sf.base);
+    const line = (y: number, a: number, lw: number) => { x.strokeStyle = `rgba(0,0,0,${a})`; x.lineWidth = c.height * lw; x.beginPath(); x.moveTo(0, c.height * y); x.lineTo(c.width, c.height * y); x.stroke(); };
+    line(0.022, 0.07, 0.03); line(0.108, 0.2, 0.004); line(0.121, 0.12, 0.004); line(0.114, 0.05, 0.012);
+    for (const q of [0, 1]) { x.fillStyle = 'rgba(0,0,0,0.3)'; x.beginPath(); x.moveTo(q * c.width, c.height * 0.058); x.lineTo(q ? c.width * 0.975 : c.width * 0.025, c.height * 0.066); x.lineTo(q * c.width, c.height * 0.074); x.fill(); }
+    const e = x.createLinearGradient(0, 0, c.width, 0); e.addColorStop(0, 'rgba(0,0,0,0.16)'); e.addColorStop(0.05, 'rgba(0,0,0,0)'); e.addColorStop(0.95, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,0.16)'); x.fillStyle = e; x.fillRect(0, 0, c.width, c.height);
+    const m = stock(sf.surface, sf.base, 'matte', tex(c)); m.side = THREE.DoubleSide; return m;
+  };
+  g.add(sheet(W, H, 0, 0, skin())); const back = sheet(W, H, 0, 0, skin()); back.rotation.y = Math.PI; g.add(back);
+  const lw = Math.min(W * 0.82, (p.lw || p.w * 0.72) / 10), lh = Math.min(H * 0.62, (p.lh || p.h * 0.5) / 10), y0 = Math.max(H * 0.1, H * 0.4 - lh / 2);
+  const lab = stock('pp', '#fbfbfb', p.finish || 'matte', printed(lw, lh, 'pp', '#fbfbfb', p.design || 'spice', p.logo)); g.add(sheet(lw, lh, y0, 0.035, lab));
+  const gus = new THREE.Mesh(new THREE.CircleGeometry(1, 48), stock(sf.surface, sf.base, 'none', plain(sf.surface, sf.base))); gus.rotation.x = -Math.PI / 2; gus.position.y = 0.01; gus.scale.set(W / 2, D / 2, 1); g.add(gus);
+  g.rotation.y = -0.35; g.add(spot(W * 0.95, D, { round: true, halo: 1.5, dark: 0.55 }));
   return g;
 }
 
 function acrylicSign(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const w = p.w / 10, h = p.h / 10, g = new THREE.Group();
-  const wall = new THREE.Mesh(new THREE.PlaneGeometry(w * 4, h * 4), new THREE.ShadowMaterial({ opacity: 0.16 }));
-  wall.position.set(0, h * 0.75, -0.8); wall.receiveShadow = true; wall.userData.noFrame = true; wall.userData.noCast = true; g.add(wall);
+  const fixed = has(p, 'standoff'), desk = !fixed && has(p, 'stand');
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(w * 4, h * 4), new THREE.ShadowMaterial({ opacity: 0.16 })); wall.visible = !desk;
+  wall.position.set(0, h * 0.75, fixed ? -0.8 : 0.02); wall.receiveShadow = true; wall.userData.noFrame = true; wall.userData.noCast = true; g.add(wall);
   const slabM = stock(sf.surface, sf.base, 'gloss', sf.surface === 'acrylic-clear' ? null : plain(sf.surface, sf.base));
-  const panel = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.3, 3, 0.04), slabM); panel.position.set(0, h * 0.75, 0.2); g.add(panel);
-  const c = canvas(w * 48, h * 48), x = c.getContext('2d')!; drawArt(x, c.width, c.height, p.design || 'sign', sf.surface, p.logo);
-  const print = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.98, h * 0.98), new THREE.MeshPhysicalMaterial({ map: tex(c), transparent: true, roughness: 0.4 }));
+  const clear = sf.surface === 'acrylic-clear', panel = clear ? new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.3), [rim(), rim(), rim(), rim(), slabM, slabM]) : new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.3, 3, 0.04), slabM); panel.position.set(0, h * 0.75, 0.2); g.add(panel);
+  if (clear) { const gl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), shine()); gl.position.set(0, h * 0.75, 0.353); gl.userData.noCast = true; g.add(gl); }
+  const st = streak(w, h, clear ? 1.6 : 0.8); st.position.set(0, h * 0.75, 0.358); g.add(st);
+  const k = Math.min(64, 1800 / Math.max(w, h)), c = canvas(w * k, h * k), x = c.getContext('2d')!; drawEngraving(x, c.width, c.height, 'sign', engraveInk(sf.surface, sf.base), p.logo, p.words, fontOf(p));
+  const print = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex(c), transparent: true, roughness: 1, depthWrite: false })); print.userData.noCast = true;
   print.position.set(0, h * 0.75, 0.356); g.add(print);
+  if (desk) { // two slotted feet hold the plate a little off the table
+    for (const sx of [-1, 1]) { const foot = new THREE.Mesh(new RoundedBoxGeometry(0.5, Math.min(1.6, h * 0.3), 4.2, 2, 0.08), new THREE.MeshPhysicalMaterial({ color: '#d7e6ec', roughness: 0.1, transparent: true, opacity: 0.55, clearcoat: 1 })); foot.position.set(sx * w * 0.3, h * 0.25 + 0.1, 0.1); g.add(foot, spot(0.5, 4.2, { halo: 0.8, dark: 0.4, dx: sx * w * 0.3 })); }
+    g.position.y = -(h * 0.25 - Math.min(0.8, h * 0.15)); g.rotation.x = 0; const lift = new THREE.Group(); lift.add(g); return lift;
+  }
   g.userData.noFloor = true;
-  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { const so = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.3, 32), metal('#d5d8dc', 0.22)); so.rotation.x = Math.PI / 2; so.position.set(sx * (w / 2 - 1.4), h * 0.75 + sy * (h / 2 - 1.4), -0.05); g.add(so); });
+  if (!fixed) return g;
+  const R = Math.min(0.6, h * 0.075), ins = Math.max(R * 1.7, 0.9);
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { const x0 = sx * (w / 2 - ins), y0 = h * 0.75 + sy * (h / 2 - ins), so = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.96, R * 0.96, 0.9, 40), metal('#d5d8dc', 0.24)); so.rotation.x = Math.PI / 2; so.position.set(x0, y0, -0.4); const cap = capOf(R, 0.34); cap.position.set(x0, y0, 0.35); g.add(so, cap); });
   return g;
 }
 
@@ -267,14 +234,15 @@ function cakeTopper(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const band = new THREE.Mesh(new THREE.CylinderGeometry(R * 1.004, R * 1.004, R * 0.12, 64, 1, true), new THREE.MeshPhysicalMaterial({ color: '#d9a3b6', roughness: 0.5, sheen: 0.8, sheenColor: new THREE.Color('#fff') })); band.position.y = 0.4 + R * 0.12; g.add(band);
   for (let i = 0; i < 18; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(R * 0.07, 16, 12), new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.6 })); const a = (i / 18) * Math.PI * 2; b.position.set(Math.cos(a) * R * 0.92, 0.4 + R * 0.7, Math.sin(a) * R * 0.92); g.add(b); }
   const c = canvas(w * 60, h * 60), x = c.getContext('2d')!; x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
-  const m = Math.min(c.width, c.height);
+  const m = Math.min(c.width, c.height), t1 = p.words?.text1?.trim() || (p.words?.text2 ? '' : 'Happy'), t2 = p.words?.text2?.trim() || (p.words?.text1 ? '' : 'Birthday'), F = fontOf(p) || FRAME_FONTS.script;
   if (p.logo) { const lw = p.logo.width, lh = p.logo.height, s = Math.min(c.width * 0.9 / lw, c.height * 0.8 / lh); x.filter = 'grayscale(1) contrast(4) invert(1)'; x.drawImage(p.logo, (c.width - lw * s) / 2, (c.height - lh * s) / 2, lw * s, lh * s); x.filter = 'none'; }
   else {
-    x.fillStyle = '#fff'; x.strokeStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'alphabetic'; x.lineJoin = 'round';
-    x.font = `italic 700 ${m * 0.36}px Georgia, 'Times New Roman', serif`; x.lineWidth = m * 0.03;
-    x.fillText('Happy', c.width / 2, c.height * 0.4); x.strokeText('Happy', c.width / 2, c.height * 0.4);
-    x.fillText('Birthday', c.width / 2, c.height * 0.8); x.strokeText('Birthday', c.width / 2, c.height * 0.8);
-    x.fillRect(c.width * 0.1, c.height * 0.79, c.width * 0.8, m * 0.06); x.fillRect(c.width * 0.22, c.height * 0.36, c.width * 0.56, m * 0.05);
+    // letters are thickened and joined by a bar, the way toppers are really cut so they stay in one piece
+    x.fillStyle = '#fff'; x.strokeStyle = '#fff'; x.lineJoin = 'round'; x.lineWidth = m * 0.017;
+    const put = (t: string, y: number, size: number) => { const wd = fitText(x, t, c.width / 2, y, size, c.width * 0.94, F.weight, F.css); x.strokeText(t, c.width / 2, y); return wd; };
+    if (t1 && t2) { put(t1, c.height * 0.25, m * 0.46); const wd = put(t2, c.height * 0.64, m * 0.5); x.fillRect(c.width / 2 - wd * 0.46, c.height * 0.8, wd * 0.92, m * 0.042); }
+    else { const wd = put(t1 || t2, c.height * 0.48, m * 0.7); x.fillRect(c.width / 2 - wd * 0.46, c.height * 0.76, wd * 0.92, m * 0.06); }
+    x.fillRect(c.width * 0.18, c.height * 0.82, m * 0.05, c.height * 0.18); x.fillRect(c.width * 0.82 - m * 0.05, c.height * 0.82, m * 0.05, c.height * 0.18);
   }
   const alpha = new THREE.CanvasTexture(c);
   const tm = stock(sf.surface === 'acrylic-clear' ? 'mirror-gold' : sf.surface, sf.base, 'gloss', null);
@@ -289,35 +257,44 @@ function cakeTopper(p: MockupSpec, sf: { surface: Surface; base: string }) {
 }
 
 function leatherTags(p: MockupSpec, sf: { surface: Surface; base: string }) {
-  const w = p.w / 10, h = p.h / 10, g = new THREE.Group();
-  const c = canvas(w * PX, h * PX), x = c.getContext('2d')!; paintSurface(x, c.width, c.height, 'leather', sf.base); drawArt(x, c.width, c.height, p.design || 'leather', 'leather', p.logo);
-  x.setLineDash([c.width * 0.025, c.width * 0.02]); x.strokeStyle = 'rgba(240,225,200,0.55)'; x.lineWidth = c.width * 0.008; x.strokeRect(c.width * 0.06, c.height * 0.06, c.width * 0.88, c.height * 0.88);
-  const bc = canvas(256, 256 * h / w), bx = bc.getContext('2d')!; bx.fillStyle = '#fff'; bx.fillRect(0, 0, bc.width, bc.height); bx.globalCompositeOperation = 'multiply'; drawArt(bx, bc.width, bc.height, p.design || 'leather', 'paper', p.logo);
+  const w = p.w / 10, h = p.h / 10, g = new THREE.Group(), wide = w > h * 1.2, m = Math.min(w, h), r = m * 0.085, inset = m * 0.24;
+  const mark = (x: CanvasRenderingContext2D, W: number, H: number, ink: string) => { // the engraving keeps clear of the ring
+    const z = has(p, 'keyring') || p.extras?.includes('rivet') ? (inset + r * 1.6) / (wide ? w : h) : 0; x.save(); if (wide) { x.translate(W * z, 0); drawEngraving(x, W * (1 - z) * 0.96, H, 'leather', ink, p.logo, p.words, fontOf(p)); } else { x.translate(0, H * z); drawEngraving(x, W, H * (1 - z) * 0.97, 'leather', ink, p.logo, p.words, fontOf(p)); } x.restore();
+  };
+  const k = Math.min(160, 1400 / Math.max(w, h)), c = canvas(w * k, h * k), x = c.getContext('2d')!; paintSurface(x, c.width, c.height, 'leather', sf.base); x.globalAlpha = 0.85; mark(x, c.width, c.height, engraveInk('leather', sf.base)); x.globalAlpha = 1;
+  const e = m * 0.07 * k; x.setLineDash([e * 0.75, e * 0.55]); x.lineCap = 'round'; x.strokeStyle = 'rgba(243,229,205,0.8)'; x.lineWidth = e * 0.2; x.beginPath(); x.roundRect(e, e, c.width - 2 * e, c.height - 2 * e, m * 0.16 * k); x.stroke();
+  const bc = canvas(c.width / 2, c.height / 2), bx = bc.getContext('2d')!; bx.fillStyle = '#fff'; bx.fillRect(0, 0, bc.width, bc.height); mark(bx, bc.width, bc.height, '#000000');
   const top = stock('leather', sf.base, 'none', tex(c)); top.bumpMap = new THREE.CanvasTexture(bc); top.bumpScale = 3;
   const edge = new THREE.MeshStandardMaterial({ color: new THREE.Color(sf.base).multiplyScalar(0.55), roughness: 0.7 });
-  const shape = rrect(w, h, Math.min(w, h) * 0.22);
-  const hole = new THREE.Path(); hole.absarc(0, h / 2 - Math.min(w, h) * 0.18, Math.min(w, h) * 0.07, 0, Math.PI * 2, true); shape.holes.push(hole);
-  [[0, 0, -0.25], [w * 0.95, h * 0.1, 0.4]].forEach(([px, pz, ry]) => {
+  const shape = rrect(w, h, m * 0.2), hx = wide ? -w / 2 + inset : 0, hy = wide ? 0 : h / 2 - inset;
+  const ringed = has(p, 'keyring'), rivet = !!p.extras?.includes('rivet'), hole = new THREE.Path(); hole.absarc(hx, hy, r, 0, Math.PI * 2, true); if (ringed) shape.holes.push(hole);
+  [[0, 0, -0.14], [w * (wide ? 0.42 : 1.12), wide ? -h * 1.3 : -h * 0.1, 0.24]].forEach(([px, pz, ry]) => {
     const t = slab(shape, 0.28, top, edge); t.position.set(px, 0, pz); t.rotation.y = ry; g.add(t);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.min(w, h) * 0.32, 0.09, 16, 64), metal('#cfd2d6', 0.25));
-    ring.rotation.x = Math.PI / 2 - 0.15; ring.position.set(px + Math.sin(ry) * -(h / 2 + Math.min(w, h) * 0.15), 0.12, pz - Math.cos(ry) * (h / 2 + Math.min(w, h) * 0.15)); g.add(ring);
+    if (rivet) { const rv = new THREE.Mesh(new THREE.SphereGeometry(r * 0.95, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), metal('#d8b25c', 0.26)); rv.scale.y = 0.45; rv.position.set(ringed ? -hx * (wide ? 1 : 0) : hx, 0.28, ringed ? (wide ? 0 : hy) : -hy); t.add(rv); }
+    if (!ringed) return;
+    const R = m * 0.34, ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.075, 16, 72), metal('#dfe2e5', 0.22)), ring2 = ring.clone(); // split ring lying through the hole
+    ring.rotation.x = Math.PI / 2 - 0.1; ring2.rotation.x = Math.PI / 2 - 0.1; ring2.position.y = 0.09;
+    const rg = new THREE.Group(); rg.add(ring, ring2, spot(R * 2, R * 2, { round: true, halo: 0.5, dark: 0.22 })); rg.position.set(wide ? hx - R * 0.96 : hx, 0.14, wide ? 0 : -(hy + R * 0.96)); t.add(rg);
   });
   return g;
 }
 
+function hexagon(w: number) { const s = new THREE.Shape(); for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3, x = (Math.cos(a) * w) / 2, y = (Math.sin(a) * w) / 2; i ? s.lineTo(x, y) : s.moveTo(x, y); } s.closePath(); return s; }
+
 function coasters(p: MockupSpec, sf: { surface: Surface; base: string }) {
   const w = p.w / 10, h = p.h / 10, g = new THREE.Group();
   const s = sf.surface === 'mdf' || sf.surface === 'ply' ? sf.surface : 'mdf';
-  const c = canvas(w * PX, h * PX), x = c.getContext('2d')!; paintSurface(x, c.width, c.height, s, sf.base); drawArt(x, c.width, c.height, p.design || 'cafe', s, p.logo);
-  const bc = canvas(256, 256), bx = bc.getContext('2d')!; bx.fillStyle = '#fff'; bx.fillRect(0, 0, 256, 256); drawArt(bx, 256, 256, p.design || 'cafe', 'paper', p.logo);
+  const c = canvas(w * PX, h * PX), x = c.getContext('2d')!; paintSurface(x, c.width, c.height, s, sf.base); x.globalAlpha = 0.9; drawEngraving(x, c.width, c.height, 'cafe', engraveInk(s, sf.base), p.logo, p.words, fontOf(p)); x.globalAlpha = 1;
+  const bc = canvas(256, 256), bx = bc.getContext('2d')!; bx.fillStyle = '#fff'; bx.fillRect(0, 0, 256, 256); drawEngraving(bx, 256, 256, 'cafe', '#000000', p.logo, p.words, fontOf(p));
   const top = stock(s, sf.base, 'none', tex(c)); top.bumpMap = new THREE.CanvasTexture(bc); top.bumpScale = 2.5;
   const edge = new THREE.MeshStandardMaterial({ color: new THREE.Color(sf.base).multiplyScalar(0.8), roughness: 0.85 });
   const cork = new THREE.MeshStandardMaterial({ map: plain('kraft', '#a77a4a', 21), roughness: 1 });
-  const shape = p.round !== false && Math.abs(w - h) < 0.01 && !(/sq/i.test(String(p.round))) ? circle(w / 2) : rrect(w, h, 0.6);
+  const shape = p.round ? circle(w / 2) : p.hex ? hexagon(w) : rrect(w, h, 0.6);
   const poses = [[0, 0, 0, 0], [w * 1.05, 0, h * 0.2, 0.3], [w * 0.95, 0.45, h * 0.15, 0.1], [w * 0.95, 0.9, h * 0.1, 0.5]];
   poses.forEach(([px, py, pz, ry]) => {
-    const base = slab(shape, 0.12, cork, cork); base.position.set(px, py, pz); base.rotation.y = ry; g.add(base);
-    const t = slab(shape, 0.32, top, edge); t.position.set(px, py + 0.12, pz); t.rotation.y = ry; g.add(t);
+    const lift = has(p, 'cork') ? 0.14 : 0;
+    if (lift) { const base = slab(shape, lift, cork, cork); base.position.set(px, py, pz); base.rotation.y = ry; g.add(base); }
+    const t = slab(shape, 0.32, top, edge); t.position.set(px, py + lift, pz); t.rotation.y = ry; g.add(t);
   });
   const mug = new THREE.Group();
   const body = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.27, w * 0.24, w * 0.55, 48, 1, true), glossy('#f3efe7', 0.25)); body.position.y = w * 0.275; (body.material as THREE.Material).side = THREE.DoubleSide; mug.add(body);
@@ -333,8 +310,8 @@ export const VIEWS: Record<string, { azimuth: number; elevation: number }> = {
   labels: { azimuth: -0.35, elevation: 0.2 }, pouch: { azimuth: -0.4, elevation: 0.2 }, acrylic: { azimuth: -0.4, elevation: 0.12 },
   topper: { azimuth: -0.35, elevation: 0.24 }, box: { azimuth: -0.55, elevation: 0.4 }, sleeve: { azimuth: -0.5, elevation: 0.5 },
   coaster: { azimuth: -0.5, elevation: 0.62 }, sticker: { azimuth: -0.3, elevation: 0.95 }, stickersheet: { azimuth: -0.25, elevation: 1.0 },
-  tag: { azimuth: -0.35, elevation: 0.9 }, card: { azimuth: -0.35, elevation: 0.8 }, bizcard: { azimuth: -0.4, elevation: 0.72 },
-  invite: { azimuth: -0.3, elevation: 0.9 }, leather: { azimuth: -0.35, elevation: 0.82 },
+  tag: { azimuth: -0.35, elevation: 0.9 }, card: { azimuth: -0.3, elevation: 0.98 }, bizcard: { azimuth: -0.35, elevation: 0.86 },
+  frame: { azimuth: -0.42, elevation: 0.1 }, invite: { azimuth: -0.3, elevation: 0.9 }, leather: { azimuth: -0.35, elevation: 0.82 },
 };
 
 /** Builds the product model for a spec. Returns a group resting on y = 0. */
@@ -357,6 +334,7 @@ export function buildProduct(p: MockupSpec): THREE.Group {
     case 'topper': g = cakeTopper(spec, sf); break;
     case 'leather': g = leatherTags(spec, sf); break;
     case 'coaster': g = coasters(spec, sf); break;
+    case 'frame': g = photoFrame(spec); break;
     default: g = box(spec, sf);
   }
   shadowy(g);
@@ -377,6 +355,18 @@ export function framedBox(o: THREE.Object3D) {
     n.children.forEach(walk);
   };
   walk(o); return box;
+}
+
+/** Corners of every visible part, for fitting the picture tightly. */
+export function framedPoints(o: THREE.Object3D) {
+  o.updateWorldMatrix(true, true);
+  const out: THREE.Vector3[] = [], walk = (n: THREE.Object3D) => {
+    if (n.userData.noFrame || !n.visible) return;
+    const m = n as THREE.Mesh;
+    if (m.isMesh && m.geometry) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox!; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) out.push(new THREE.Vector3(x, y, z).applyMatrix4(m.matrixWorld)); }
+    n.children.forEach(walk);
+  };
+  walk(o); return out;
 }
 
 /* ---------------- folding box (scroll story) ---------------- */

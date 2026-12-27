@@ -55,6 +55,12 @@
   .tbl tr:last-child td { @apply border-b-0; }
   .tbl tr.rowlink:hover td { @apply bg-sky-50/50; }
 
+  /* list row: who, what, state, amount. On a phone the amount sits beside the name and the rest goes below. */
+  .row4 { @apply grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 px-5 py-3.5 hover:bg-sky-50/60 sm:items-center; }
+  .row4 > :nth-child(2) { @apply order-3 col-span-2 sm:order-none sm:col-span-1; }
+  .row4 > :nth-child(3) { @apply order-4 col-span-2 sm:order-none sm:col-span-1; }
+  .row4 > :nth-child(4) { @apply order-2 sm:order-none; }
+
   .num { font-variant-numeric: tabular-nums; }
   .mono { @apply font-semibold tracking-tight; font-variant-numeric: tabular-nums; }
   .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-white px-3 py-1.5 text-sm font-medium text-ink hover:border-ink-faint; }
@@ -78,6 +84,9 @@
 
 /* soft photo-studio sweep behind product renders */
 .bg-studio { background: radial-gradient(120% 95% at 50% 30%, #ffffff 0%, #f4f7f9 55%, #e7eef2 100%); }
+
+/* the wooden shelf the photo frames stand on */
+.shelf { background: linear-gradient(180deg, #e9d2ab 0 22%, #d0ad7a 22% 26%, #c59f69 26% 78%, #a9814c 100%); box-shadow: 0 16px 22px -12px rgba(20,48,59,.35), 0 4px 6px -3px rgba(20,48,59,.3); }
 
 /* ---------- scroll motion ---------- */
 .js .reveal { transition: opacity .7s cubic-bezier(.2,.7,.2,1), transform .8s cubic-bezier(.2,.7,.2,1); }
@@ -113,3 +122,6 @@
 .hero-in { animation: hero-in .8s cubic-bezier(.2,.7,.2,1) both; }
 .hero-in-2 { animation-delay: .15s; }
 @media (prefers-reduced-motion: reduce) { .hero-in { animation: none; } }
+
+/* folded sections: hide the browser's own marker */
+.fold > summary::-webkit-details-marker { display: none; }

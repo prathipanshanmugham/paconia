@@ -11,7 +11,7 @@ export default function ActionForm({ action, children, className, resetOnOk = fa
     <form action={run} className={className} key={resetOnOk && state?.ok ? String(state.t || 1) : 'form'}>
       {children}
       {state?.error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{state.error}</p>}
-      {state?.ok && state.message && <p role="status" className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{state.message}</p>}
+      {state?.ok && state.message && <p role="status" className="mt-3 rounded-lg bg-leaf-50 px-3 py-2 text-sm text-leaf-700">{state.message}</p>}
     </form>
   );
 }

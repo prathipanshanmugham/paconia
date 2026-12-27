@@ -30,7 +30,7 @@ export async function getCart(token: string | null) {
     const cfg = l.product.config as unknown as ProductConfig;
     const mats = await materialsFor(cfg);
     const r: PriceResult = price(l.product.model, cfg, l.spec as unknown as Spec, mats, ps);
-    const files = l.artworkIds.length ? await db.fileAsset.findMany({ where: { id: { in: l.artworkIds } }, select: { id: true, name: true, size: true } }) : [];
+    const files = l.artworkIds.length ? await db.fileAsset.findMany({ where: { id: { in: l.artworkIds } }, select: { id: true, name: true, size: true, mime: true } }) : [];
     out.push({ ...l, priced: r, files });
   }
   return out;

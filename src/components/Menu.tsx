@@ -37,7 +37,7 @@ function MenuInner({ label, items, active, align = 'left', button }: MenuProps) 
   return (
     <div ref={ref} className="relative">
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${here || open ? 'bg-sky-50 text-sky-700' : 'text-ink-soft hover:bg-mist hover:text-ink'}`}>
+        className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-[15px] font-semibold transition-colors ${here || open ? 'bg-sky-50 text-sky-700' : 'text-ink-soft hover:bg-mist hover:text-ink'}`}>
         {button || label}
         <svg viewBox="0 0 20 20" className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden><path d="M5.5 8l4.5 4.5L14.5 8" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
@@ -57,14 +57,19 @@ function MenuInner({ label, items, active, align = 'left', button }: MenuProps) 
 }
 
 /** Full-screen grouped menu for phones. */
-export function MobileMenu({ groups, footer }: { groups: { label: string; items: { href: string; label: string }[] }[]; footer?: ReactNode }) {
+export function MobileMenu({ groups, footer, icon }: { icon?: boolean; groups: { label: string; items: { href: string; label: string }[] }[]; footer?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const path = usePathname();
   useEffect(() => setOpen(false), [path]);
-  useEffect(() => { document.body.style.overflow = open ? 'hidden' : ''; return () => { document.body.style.overflow = ''; }; }, [open]);
+  useEffect(() => {
+    document.body.style.overflow = open ? 'hidden' : '';
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    if (open) document.addEventListener('keydown', esc);
+    return () => { document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+  }, [open]);
   return (
     <>
-      <button type="button" className="btn-secondary btn-sm" aria-expanded={open} onClick={() => setOpen(true)}>Menu</button>
+      {icon ? <button type="button" className="grid h-11 w-11 place-items-center rounded-lg hover:bg-mist" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(true)}><svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" aria-hidden><path d="M4 7h16M4 12h16M4 17h16" /></svg></button> : <button type="button" className="btn-secondary btn-sm" aria-expanded={open} onClick={() => setOpen(true)}>Menu</button>}
       {open && (
         <div className="fixed inset-0 z-[60] overflow-y-auto bg-white p-5" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="mb-4 flex justify-end"><button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(false)}>Close</button></div>

@@ -1,195 +1,141 @@
 'use client';
-import { useMemo, useState, useTransition } from 'react';
+/* eslint-disable @next/next/no-img-element */
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import ProductArt from '@/components/ProductArt';
-import { FINISH_LABEL, price, tierPrices, type MaterialInfo, type PricingSettings, type ProductConfig, type Spec } from '@/lib/pricing';
-import { addToCart } from '@/app/actions/shop';
-import { unitPrice } from './money';
+import { fitSpec, price, startSpec, tierPrices, type MaterialInfo, type Model, type PricingSettings, type ProductConfig, type Spec } from '@/lib/pricing';
+import { cropFor, frameLayout, photosAdded, sharpness } from '@/lib/frames';
+import { mockupProps } from '@/lib/mockupProps';
+import { saveCartLine } from '@/app/actions/shop';
+import SpecFields, { LOOK_FIELDS } from '@/components/SpecFields';
+import PhotoSlots, { sendPhotos, type PhotoUrls } from '@/components/PhotoSlots';
+import { rupees, shown, unitPrice } from './money';
+import { dropFile, triedFile } from './tryStore';
 
 const Mockup3D = dynamic(() => import('@/components/three/Mockup3D'), { ssr: false });
+type Prod = { id: string; slug: string; name: string; tagline: string; description: string; model: Model; shape: string; gstRate: number; leadDays: number };
+type Up = { id: string; name: string; preview?: string };
+export type EditLine = { id: string; spec: Spec; notes: string; files: Up[] };
 
-type Opt = { code: string; name: string; colour: string; white: boolean; available: boolean };
-type Prod = { id: string; slug: string; name: string; tagline: string; description: string; model: 'SHEET' | 'POUCH' | 'LASER'; shape: string; hsn: string; gstRate: number; leadDays: number };
-type Uploaded = { id: string; name: string; size: number; preview?: string };
-export type Initial = { size?: number | 'custom'; material?: string; finish?: string; qty?: number };
+const Step = ({ n, title, children, id }: { n: number; title: string; children: React.ReactNode; id?: string }) => (
+  <section id={id} className="scroll-mt-[42svh] border-t border-line py-6 first:border-t-0 first:pt-0 lg:scroll-mt-28"><h2 className="mb-4 flex items-center gap-3 text-lg"><span className="num grid h-7 w-7 shrink-0 place-items-center rounded-full bg-sky-100 text-sm font-bold text-sky-700">{n}</span>{title}</h2>{children}</section>
+);
 
-const rs = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
-const rs2 = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Make one product: a live 3D view beside three or four short steps, with the price always in sight. */
+export default function Configurator({ product: p, cfg, mats, ps, photos, still, initial, line, withGst, readyBy, delivery }: {
+  product: Prod; cfg: ProductConfig; mats: Record<string, MaterialInfo>; ps: PricingSettings; photos: { url: string; name: string }[]; still: string | null; initial: Partial<Spec>; line?: EditLine; withGst: boolean; readyBy: string; delivery: string;
+}) {
+  const router = useRouter(), frame = cfg.frame;
+  const [spec, setSpec] = useState<Spec>(() => fitSpec(cfg, { ...startSpec(cfg, mats), ...initial, ...(line?.spec || {}) }));
+  const [urls, setUrls] = useState<PhotoUrls>(() => Object.fromEntries((line?.spec.photos || []).flatMap((x) => (x ? [[x.id, `/api/files/${x.id}`]] : []))));
+  const [files, setFiles] = useState<Up[]>(line?.files || []), [notes, setNotes] = useState(line?.notes || '');
+  const [otherQty, setOtherQty] = useState(!cfg.qtyTiers.includes(spec.qty)), [checked, setChecked] = useState(false);
+  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(''), [view, setView] = useState<number | null>(null), [borrowed, setBorrowed] = useState<string | null>(null);
+  const [saving, start] = useTransition(), picker = useRef<HTMLInputElement>(null), errBox = useRef<HTMLParagraphElement>(null);
 
-export default function Configurator({ product, cfg, mats, ps, options, photos = [], initial = {} }: { product: Prod; cfg: ProductConfig; mats: Record<string, MaterialInfo>; ps: PricingSettings; options: Opt[]; photos?: { url: string; name: string }[]; initial?: Initial }) {
-  const router = useRouter();
-  const okMat = (c?: string) => (c && options.some((o) => o.code === c && o.available) ? c : undefined);
-  const [size, setSize] = useState<number | 'custom'>(initial.size !== undefined && (initial.size === 'custom' ? cfg.custom : cfg.sizes[initial.size]) ? initial.size : Math.min(1, cfg.sizes.length - 1));
-  const [custom, setCustom] = useState({ w: cfg.sizes[0].w, h: cfg.sizes[0].h, d: cfg.sizes[0].d ?? 40 });
-  const [material, setMaterial] = useState(okMat(initial.material) || options.find((o) => o.available)?.code || cfg.materials[0]);
-  const [finish, setFinish] = useState(initial.finish && cfg.finishes.includes(initial.finish) ? initial.finish : cfg.finishes[0]);
-  const [sides, setSides] = useState<1 | 2>(1);
-  const [extras, setExtras] = useState<string[]>([]);
-  const startQty = initial.qty && initial.qty >= cfg.minQty ? initial.qty : cfg.qtyTiers[Math.min(1, cfg.qtyTiers.length - 1)];
-  const [qty, setQty] = useState<number>(startQty);
-  const [otherQty, setOtherQty] = useState(!cfg.qtyTiers.includes(startQty));
-  const [files, setFiles] = useState<Uploaded[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [showBreakdown, setShowBreakdown] = useState(false);
-  const [pending, start] = useTransition();
-  const [ready3d, setReady3d] = useState(false);
-  const [shot, setShot] = useState<number | null>(null);
+  const r = useMemo(() => price(p.model, cfg, spec, mats, ps), [p.model, cfg, spec, mats, ps]);
+  const tiers = useMemo(() => tierPrices(p.model, cfg, spec, mats, ps), [p.model, cfg, spec, mats, ps]);
+  const size = spec.size === 'custom' ? null : cfg.sizes[spec.size], lay = frame && size ? frameLayout(frame, size, spec) : null, slots = lay?.n || 0, added = photosAdded(spec, slots);
+  const soft = lay ? (spec.photos || []).slice(0, slots).some((x) => sharpness(x, lay.photo)?.level === 'soft') : false;
+  const total = r.ok ? shown(r.total, p.gstRate, withGst) : 0, each = r.ok ? shown(r.unit, p.gstRate, withGst) : 0, tax = withGst ? `Includes ${p.gstRate}% GST` : `Plus ${p.gstRate}% GST`;
 
-  const spec: Spec = useMemo(() => ({
-    size, material, finish, qty, sides: cfg.sides ? sides : 1, extras,
-    ...(size === 'custom' ? { w: Number(custom.w), h: Number(custom.h), d: cfg.form === 'flat' ? undefined : Number(custom.d) } : {}),
-  }), [size, material, finish, qty, sides, extras, custom, cfg]);
-  const r = useMemo(() => price(product.model, cfg, spec, mats, ps), [product.model, cfg, spec, mats, ps]);
-  const tiers = useMemo(() => tierPrices(product.model, cfg, { ...spec, qty: cfg.qtyTiers[0] }, mats, ps), [product.model, cfg, spec, mats, ps]);
-  const opt = options.find((o) => o.code === material);
-  const dims = size === 'custom' ? custom : cfg.sizes[size];
-  const logo = files.find((f) => f.preview)?.preview || null;
-  const gst = r.ok ? (r.total * product.gstRate) / 100 : 0;
+  // a photo or logo tried on the home page comes along
+  const once = useRef(false);
+  useEffect(() => {
+    if (once.current || line) return; once.current = true;
+    const t = triedFile(frame ? 'photo' : 'logo'); if (!t) return;
+    setBorrowed(t.url);
+    if (frame) {
+      setBusy('Adding your photo…');
+      sendPhotos([t.file]).then(([x]) => { if (!x) return; setUrls((u) => ({ ...u, [x.id]: t.url })); setSpec((s) => { const z = cfg.sizes[s.size as number], ph = frameLayout(frame, z, s).photo, n = z.n || 1; return fitSpec(cfg, { ...s, photos: Array.from({ length: n }, (_, i) => (i ? null : { id: x.id, ...cropFor(x.w, x.h, ph.w / ph.h), pw: x.w, ph: x.h })) }); }); dropFile('photo'); })
+        .catch((e) => setError((e as Error).message)).finally(() => { setBusy(''); setBorrowed(null); });
+    } else upload([t.file]).then(() => { dropFile('logo'); setBorrowed(null); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  async function upload(list: FileList | null) {
-    if (!list?.length) return;
-    const picked = Array.from(list); // the input is cleared right after, which empties the live FileList
-    setUploading(true); setError(null);
-    const fd = new FormData();
-    picked.forEach((f) => fd.append('files', f));
+  async function upload(list: File[]) {
+    if (!list.length) return;
+    setBusy('Uploading…'); setError(null);
+    const fd = new FormData(); list.forEach((f) => fd.append('files', f));
     try {
-      const res = await fetch('/api/upload', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
-      const previews = picked.map((f) => (/^image\/(png|jpe?g|svg\+xml|webp)$/.test(f.type) ? URL.createObjectURL(f) : undefined));
-      setFiles((prev) => [...prev, ...data.files.map((x: Uploaded, i: number) => ({ ...x, preview: previews[i] }))]);
+      const res = await fetch('/api/upload', { method: 'POST', body: fd }), data = await res.json().catch(() => ({ error: 'The upload did not finish. Check your connection and try again.' }));
+      if (!res.ok) throw new Error(data.error || 'The upload did not finish. Please try again.');
+      const shots = list.map((f) => (/^image\/(png|jpe?g|svg\+xml|webp)$/.test(f.type) ? URL.createObjectURL(f) : undefined));
+      setFiles((o) => [...o, ...data.files.map((x: Up, i: number) => ({ id: x.id, name: x.name, preview: shots[i] }))]);
       if (data.errors?.length) setError(data.errors.join(' '));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUploading(false);
-    }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); if (picker.current) picker.current.value = ''; }
   }
-
-  function add() {
+  const stop = (msg: string, at?: string) => { setError(msg); document.getElementById(at || '')?.scrollIntoView({ behavior: 'smooth' }); if (!at) setTimeout(() => errBox.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); };
+  function save() {
+    if (!r.ok) return stop(r.error);
+    if (frame && added < slots) return stop(slots === 1 ? 'Add your photo first.' : `Add all ${slots} photos first. ${added} added so far.`, 'photo');
+    if (cfg.text && !spec.text1?.trim() && !spec.text2?.trim() && !files.length) return stop('Type the words, or upload your logo or design.', 'design');
+    if (frame && !checked) return stop('Please tick the box to confirm the photo and the words.', 'check');
     setError(null);
-    if (!r.ok) { setError(r.error); return; }
-    start(async () => {
-      const res = await addToCart(product.id, spec, files.map((f) => f.id), notes);
-      if (res?.error) setError(res.error);
-      else router.push('/cart');
-    });
+    start(async () => { const res = await saveCartLine(p.id, spec, files.map((f) => f.id), notes, line?.id); if (res?.error) setError(res.error); else router.push('/cart'); });
   }
-
-  const priceBlock = r.ok ? (
-    <>
-      <div className="flex items-end justify-between gap-4">
-        <div><p className="text-sm text-ink-soft">Price a piece</p><p className="num text-[2.6rem] font-extrabold leading-none tracking-tight">{unitPrice(r.unit)}</p></div>
-        <p className="num text-right text-sm text-ink-soft"><b className="text-ink">{qty.toLocaleString('en-IN')}</b> pieces<br />ready in {product.leadDays}–{product.leadDays + 1} working days</p>
-      </div>
-      <div className="num mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
-        <div className="flex justify-between"><span>Price</span><span>{rs(r.total)}</span></div>
-        <div className="flex justify-between text-ink-soft"><span>GST {product.gstRate}%</span><span>{rs2(gst)}</span></div>
-        <div className="flex justify-between border-t border-line pt-2 text-base font-bold"><span>Total</span><span>{rs2(r.total + gst)}</span></div>
-      </div>
-      <button type="button" onClick={() => setShowBreakdown((v) => !v)} className="mt-2 text-sm text-sky-700 underline underline-offset-2" aria-expanded={showBreakdown}>{showBreakdown ? 'Hide' : 'See'} how the price is made</button>
-      {showBreakdown && <ul className="num mt-2 space-y-1 rounded-xl bg-paper p-3 text-xs text-ink-soft">{r.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-3"><span>{b.label}</span><span>{rs2(b.amount)}</span></li>)}</ul>}
-    </>
-  ) : <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{r.error}</p>;
+  const setQty = (qty: number) => setSpec((s) => ({ ...s, qty: Math.max(0, Math.floor(qty)) }));
+  const logo = files.find((f) => f.preview)?.preview || (!frame ? borrowed : null);
+  const action = saving ? 'One moment…' : busy ? busy : line ? 'Save changes' : 'Add to cart';
+  const others = cfg.extras?.length ? <SpecFields cfg={cfg} spec={spec} mats={mats} onChange={setSpec} show={['extras']} className="mt-4 grid gap-4 sm:grid-cols-2" /> : null;
+  const quantity = (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <label className="block text-sm"><span className="label">Quantity</span><select className="input" value={otherQty ? 'other' : spec.qty} onChange={(e) => { if (e.target.value === 'other') setOtherQty(true); else { setOtherQty(false); setQty(Number(e.target.value)); } }}>{tiers.map((t) => <option key={t.qty} value={t.qty}>{t.qty.toLocaleString('en-IN')} {t.qty === 1 ? 'piece' : 'pieces'}{t.unit !== null ? `, ${unitPrice(shown(t.unit, p.gstRate, withGst))} each` : ''}</option>)}<option value="other">Another quantity</option></select></label>
+      {otherQty && <label className="block text-sm"><span className="label">How many pieces?</span><input type="number" inputMode="numeric" min={cfg.minQty} className="input num" value={spec.qty || ''} onChange={(e) => setQty(Number(e.target.value))} />{cfg.minQty > 1 && <span className="hint block">At least {cfg.minQty}</span>}</label>}
+    </div>
+  );
 
   return (
-    <div className="grid gap-8 pb-24 lg:grid-cols-[1fr_1fr] lg:pb-0">
-      <div className="lg:sticky lg:top-24 lg:self-start">
-        <div className="mb-5 lg:hidden"><h1 className="text-3xl">{product.name}</h1><p className="mt-2 text-ink-soft">{product.description}</p></div>
-        <div className="overflow-hidden rounded-2xl border border-line bg-white">
-          <div className="bg-studio relative aspect-[4/3]">
-            {!ready3d && <ProductArt shape={product.shape} colour={opt?.colour} w={dims.w} h={dims.h} d={'d' in dims ? dims.d : undefined} round={size !== 'custom' && cfg.sizes[size]?.round} logo={logo} white={opt?.white} dims={cfg.form !== 'flat'} className="absolute inset-0 h-full w-full" label={`${product.name} preview`} />}
-            <Mockup3D interactive shape={product.shape} w={Number(dims.w) || 50} h={Number(dims.h) || 50} d={'d' in dims && dims.d ? Number(dims.d) : undefined} round={size !== 'custom' && cfg.sizes[size]?.round} material={material} finish={finish} logoUrl={logo} className="absolute inset-0" label={`${product.name} in 3D. Drag to turn it.`} onReady={() => setReady3d(true)} />
-            {ready3d && shot === null && <p className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-white/90 px-3 py-1 text-xs font-medium text-ink-soft shadow-sm">Drag to turn{logo ? '. Showing your logo' : ''}</p>}
-            {shot !== null && photos[shot] && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={photos[shot].url} alt={photos[shot].name} className="absolute inset-0 h-full w-full bg-white object-cover" />
-            )}
+    <div className="lg:grid lg:grid-cols-[1.08fr_1fr] lg:gap-12">
+      <div className="sticky top-0 z-20 -mx-4 bg-white sm:-mx-6 lg:static lg:mx-0 lg:bg-transparent">
+        <div className="lg:sticky lg:top-24">
+          <div className="bg-studio relative h-[36svh] max-h-[340px] min-h-[210px] overflow-hidden border-b border-line lg:h-[min(74vh,620px)] lg:max-h-none lg:rounded-[20px] lg:border">
+            {view === null ? <Mockup3D {...mockupProps(p, cfg, spec)} logoUrl={logo} photoUrls={frame ? (added ? Array.from({ length: slots }, (_, i) => { const x = spec.photos?.[i]; return x ? urls[x.id] : null; }) : borrowed ? [borrowed] : undefined) : undefined} interactive className="absolute inset-0" label={`${p.name}, as you have chosen it`} fallback={still ? <img src={still} alt="" className="h-full w-full object-contain" /> : undefined} />
+              : <img src={photos[view].url} alt={photos[view].name} className="h-full w-full object-cover" />}
+            {frame && !added && !borrowed && view === null && <p className="absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-ink-soft">Sample photo. Add yours below.</p>}
           </div>
-          {photos.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto border-t border-line p-2" role="tablist" aria-label="Pictures">
-              <button type="button" role="tab" aria-selected={shot === null} onClick={() => setShot(null)} className={`bg-studio grid h-16 w-20 shrink-0 place-items-center rounded-lg border text-xs font-semibold ${shot === null ? 'border-sky-500 ring-2 ring-sky-200' : 'border-line'}`}>3D view</button>
-              {photos.map((p, i) => (
-                <button key={p.url} type="button" role="tab" aria-selected={shot === i} onClick={() => setShot(i)} className={`h-16 w-20 shrink-0 overflow-hidden rounded-lg border ${shot === i ? 'border-sky-500 ring-2 ring-sky-200' : 'border-line'}`}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={p.url} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
-                </button>
-              ))}
-            </div>
-          )}
-          <p className="border-t border-line px-4 py-2.5 text-sm text-ink-soft"><span className="num whitespace-nowrap font-semibold text-ink">{dims.w} × {dims.h}{cfg.form !== 'flat' && 'd' in dims ? ` × ${dims.d}` : ''} mm</span>. {shot === null ? 'A preview; you approve a proof before we print.' : 'A photo of work we have printed.'}</p>
-        </div>
-        <div className="mt-4 hidden rounded-2xl border border-line bg-white p-5 lg:block" aria-live="polite">
-          {priceBlock}
-          {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
-          <button type="button" onClick={add} disabled={!r.ok || pending || uploading} className="btn-primary btn-lg mt-4 w-full">{pending ? 'Adding…' : 'Add to cart'}</button>
-          {!files.length && <p className="mt-2 text-center text-xs text-ink-faint">You can add it now and send the artwork later.</p>}
+          <div className={`mt-3 items-center justify-between gap-3 ${photos.length ? 'flex px-4 sm:px-6 lg:px-0' : 'hidden lg:flex'}`}>
+            {photos.length > 0 ? <div className="flex gap-2">{[null, ...photos.map((_, i) => i)].map((k) => <button key={String(k)} type="button" onClick={() => setView(k)} aria-pressed={view === k} className={`h-14 w-14 overflow-hidden rounded-lg border-2 text-xs font-semibold ${view === k ? 'border-sky-600' : 'border-line'}`}>{k === null ? '3D' : <img src={photos[k].url} alt={photos[k].name} className="h-full w-full object-cover" />}</button>)}</div> : null}
+            <p className="hidden text-sm text-ink-faint lg:block">Drag to turn it, scroll to zoom.</p>
+          </div>
         </div>
       </div>
 
-      <div>
-        <div className="hidden lg:block"><h1 className="text-[2.4rem] leading-tight">{product.name}</h1><p className="mt-2 text-lg text-ink-soft">{product.description}</p></div>
-
-        <div className="mt-7 grid gap-4 rounded-2xl border border-line bg-white p-5 sm:grid-cols-2 sm:p-6">
-          <label className="text-sm sm:col-span-2"><span className="label">Size</span>
-            <select className="input" value={String(size)} onChange={(e) => setSize(e.target.value === 'custom' ? 'custom' : Number(e.target.value))}>
-              {cfg.sizes.map((s, i) => <option key={i} value={i}>{s.label}</option>)}
-              {cfg.custom && <option value="custom">Custom size (enter your own)</option>}
-            </select></label>
-          {size === 'custom' && cfg.custom && (
-            <div className="grid grid-cols-3 gap-3 sm:col-span-2">
-              {([['w', cfg.form === 'flat' ? 'Width' : 'Length'], ['h', 'Height'], ...(cfg.form !== 'flat' ? [['d', cfg.form === 'box' ? 'Depth' : 'Pack depth']] : [])] as [keyof typeof custom, string][]).map(([k, l]) => (
-                <label key={k} className="text-sm"><span className="label">{l} (mm)</span><input type="number" inputMode="numeric" min={1} className="input" value={custom[k]} onChange={(e) => setCustom({ ...custom, [k]: Number(e.target.value) })} /></label>
-              ))}
-            </div>
-          )}
-          <label className="text-sm sm:col-span-2"><span className="label">Material</span>
-            <select className="input" value={material} onChange={(e) => setMaterial(e.target.value)}>
-              {options.map((o) => <option key={o.code} value={o.code} disabled={!o.available}>{o.name}{o.white ? ', printed with white ink underneath' : ''}{!o.available ? ' (out of stock)' : ''}</option>)}
-            </select></label>
-          {cfg.finishes.length > 1 && <label className="text-sm"><span className="label">Finish</span><select className="input" value={finish} onChange={(e) => setFinish(e.target.value)}>{cfg.finishes.map((f) => <option key={f} value={f}>{FINISH_LABEL[f] || f}</option>)}</select></label>}
-          {cfg.sides && <label className="text-sm"><span className="label">Printing</span><select className="input" value={sides} onChange={(e) => setSides(Number(e.target.value) as 1 | 2)}><option value={1}>One side</option><option value={2}>Both sides</option></select></label>}
-          <label className={`text-sm ${cfg.finishes.length > 1 && cfg.sides ? 'sm:col-span-2' : cfg.finishes.length > 1 || cfg.sides ? '' : 'sm:col-span-2'}`}><span className="label">Quantity</span>
-            <select className="input" value={otherQty ? 'other' : qty} onChange={(e) => { if (e.target.value === 'other') { setOtherQty(true); } else { setOtherQty(false); setQty(Number(e.target.value)); } }}>
-              {tiers.map((t) => <option key={t.qty} value={t.qty}>{t.qty.toLocaleString('en-IN')} pieces{t.unit !== null ? `, ${unitPrice(t.unit)} each` : ''}</option>)}
-              <option value="other">Another quantity…</option>
-            </select></label>
-          {otherQty && <label className="text-sm sm:col-span-2"><span className="label">How many pieces? <span className="font-normal text-ink-faint">(at least {cfg.minQty})</span></span><input type="number" inputMode="numeric" min={cfg.minQty} className="input" value={qty} onChange={(e) => { const n = Math.floor(Number(e.target.value)); if (n > 0) setQty(n); }} /></label>}
-          {cfg.extras?.length ? (
-            <fieldset className="sm:col-span-2"><legend className="label">Add-ons <span className="font-normal text-ink-faint">(optional)</span></legend>
-              <div className="grid gap-2 sm:grid-cols-2">{cfg.extras.map((e) => {
-                const on = extras.includes(e.code);
-                return <label key={e.code} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm ${on ? 'border-sky-500 bg-sky-50' : 'border-line-strong'}`}><input type="checkbox" className="check" checked={on} onChange={() => setExtras(on ? extras.filter((x) => x !== e.code) : [...extras, e.code])} /><span className="flex-1">{e.label}</span><span className="num text-ink-soft">{rs2(e.price)}{e.per === 'piece' ? ' each' : ''}</span></label>;
-              })}</div></fieldset>
-          ) : null}
+      <div className="pb-28 pt-6 lg:pb-0 lg:pt-0">
+        <h1 className="text-[1.9rem] sm:text-[2.3rem]">{p.name}</h1><p className="mt-2 max-w-prose text-ink-soft">{p.description}</p>
+        <div className="mt-7">
+          {frame && size ? <>
+            <Step n={1} id="photo" title={slots > 1 ? `Your ${slots} photos` : 'Your photo'}>{busy ? <p className="rounded-xl bg-sky-50 px-4 py-6 text-center text-sm font-semibold text-sky-700">{busy}</p> : <PhotoSlots cfg={frame} size={size} spec={spec} urls={urls} onUrls={setUrls} onPhotos={(photos) => { setSpec((s) => ({ ...s, photos })); setError(null); }} />}</Step>
+            <Step n={2} title="The frame"><SpecFields cfg={cfg} spec={spec} mats={mats} onChange={setSpec} show={LOOK_FIELDS} className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2" /></Step>
+            <Step n={3} title="Names or a message"><SpecFields cfg={cfg} spec={spec} mats={mats} onChange={setSpec} show={['text', 'font']} className="grid gap-4 sm:grid-cols-2" /></Step>
+            <Step n={4} title="How many">{quantity}{others}
+              <label id="check" className="mt-5 flex scroll-mt-[42svh] cursor-pointer items-start gap-3 rounded-xl bg-paper p-4 text-sm"><input type="checkbox" className="check mt-0.5" checked={checked} onChange={(e) => { setChecked(e.target.checked); if (e.target.checked) setError(null); }} /><span><b className="block">I have checked the photo and the words.</b><span className="text-ink-soft">We make the frame exactly as shown. {soft ? 'One photo is small and will look soft in print.' : 'Spelling and dates cannot be changed after it is cut.'}</span></span></label></Step>
+          </> : <>
+            <Step n={1} title={p.model === 'POUCH' ? 'Pouch and label' : 'Size and material'}><SpecFields cfg={cfg} spec={spec} mats={mats} onChange={setSpec} show={LOOK_FIELDS} className="grid gap-4 sm:grid-cols-2" />{others}</Step>
+            <Step n={2} id="design" title={cfg.text ? 'Your words or logo' : 'Your design'}>
+              {cfg.text && <SpecFields cfg={cfg} spec={spec} mats={mats} onChange={setSpec} show={['text', 'font']} className="mb-5 grid gap-4 sm:grid-cols-2" />}
+              <input ref={picker} type="file" multiple className="sr-only" tabIndex={-1} aria-label="Choose files" accept=".pdf,.ai,.eps,.psd,.cdr,.svg,.png,.jpg,.jpeg,.tif,.tiff,.webp,.zip" onChange={(e) => upload(Array.from(e.target.files || []))} />
+              {files.length > 0 && <ul className="mb-3 space-y-2">{files.map((f) => <li key={f.id} className="flex items-center gap-3 rounded-xl border border-line p-2.5 text-sm">{f.preview ? <img src={f.preview} alt="" className="h-11 w-11 rounded-lg bg-paper object-contain" /> : <span className="grid h-11 w-11 place-items-center rounded-lg bg-paper text-xs font-bold text-ink-soft">{f.name.split('.').pop()?.slice(0, 4).toUpperCase()}</span>}<span className="min-w-0 flex-1 truncate">{f.name}</span><button type="button" className="px-2 py-1 text-xs text-rose-700 hover:underline" onClick={() => setFiles((o) => o.filter((x) => x.id !== f.id))}>Remove</button></li>)}</ul>}
+              <button type="button" disabled={!!busy} onClick={() => picker.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)); }} className={`flex w-full flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50 px-4 text-center hover:border-sky-500 disabled:opacity-70 ${files.length ? 'py-4' : 'py-7'}`}><span className="text-[15px] font-semibold text-sky-700">{busy || (files.length ? 'Add another file' : 'Upload your logo or design')}</span>{!files.length && <span className="text-xs text-ink-soft">PDF, AI, CDR, PNG or JPG. It shows on the product straight away.</span>}</button>
+              <p className="mt-3 text-sm text-ink-soft">Not ready? Order now and send it later. Our designer arranges it and sends you a proof. Nothing is {p.model === 'LASER' ? 'cut' : 'printed'} until you approve it.</p>
+              <label className="mt-4 block text-sm"><span className="label">Anything we should know?</span><textarea className="input min-h-[72px]" maxLength={800} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Colours, deadline, number of designs" /></label></Step>
+            <Step n={3} title="How many">{quantity}</Step>
+          </>}
         </div>
 
-        <div className="mt-5 rounded-2xl border border-line bg-white p-5 sm:p-6">
-          <h2 className="text-lg">Your artwork</h2>
-          <p className="mt-1 text-sm text-ink-soft">PDF, AI, EPS, PSD, CDR, PNG or JPG, up to 40 MB. A phone photo of your logo is fine; our designer prepares the file and sends a proof.</p>
-          <label className="mt-4 flex cursor-pointer items-center justify-between gap-4 rounded-xl border-2 border-dashed border-line-strong bg-paper px-4 py-4 hover:border-sky-400">
-            <span className="text-[15px] font-semibold">{uploading ? 'Uploading…' : files.length ? 'Add more files' : 'Choose files to upload'}</span>
-            <span className="btn-secondary btn-sm pointer-events-none">Browse</span>
-            <input type="file" multiple className="sr-only" onChange={(e) => { upload(e.target.files); e.target.value = ''; }} accept=".pdf,.ai,.eps,.psd,.cdr,.svg,.png,.jpg,.jpeg,.tif,.tiff,.webp,.zip" />
-          </label>
-          {files.length > 0 && <ul className="mt-3 space-y-1.5 text-sm">{files.map((f) => <li key={f.id} className="flex items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2"><span className="truncate">{f.name}</span><button type="button" className="text-sm text-rose-700 hover:underline" onClick={() => setFiles(files.filter((x) => x.id !== f.id))}>Remove</button></li>)}</ul>}
-          <label className="mt-4 block text-sm"><span className="label">Notes for our designer <span className="font-normal text-ink-faint">(optional)</span></span>
-            <textarea className="input min-h-[80px]" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={800} placeholder="Example: match our green, Pantone 7739 C. Text: Cold-pressed groundnut oil, 1 litre." /></label>
+        <div className="z-20 lg:sticky lg:bottom-4">
+          {error && <p ref={errBox} role="alert" className="mb-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+          <div className="hidden rounded-2xl border border-line bg-white p-5 shadow-lift lg:block" aria-live="polite">
+            {r.ok ? <div className="flex items-center justify-between gap-5"><div><p className="num text-[2.1rem] font-extrabold leading-none tracking-tight">{rupees(total)}</p><p className="num mt-1.5 text-sm text-ink-soft">{spec.qty > 1 && `${unitPrice(each)} each. `}{tax}</p></div><button type="button" className="btn-primary btn-lg" disabled={saving || !!busy} onClick={save}>{action}</button></div> : <p className="text-sm font-semibold text-amber-800">{r.error}</p>}
+            <p className="mt-3 border-t border-line pt-3 text-sm text-ink-soft">{frame ? `Order and pay today, and it is ready by ${readyBy}.` : `Ready ${p.leadDays} working days after you approve the proof.`} {delivery}</p>
+          </div>
         </div>
-        <p className="mt-4 text-sm text-ink-faint">HSN {product.hsn}. GST {product.gstRate}% is added at checkout.</p>
+        <p className="mt-2 text-sm text-ink-soft lg:hidden">{frame ? `Order and pay today, and it is ready by ${readyBy}.` : `Ready ${p.leadDays} working days after you approve the proof.`} {delivery}</p>
+        <p className="mt-5 text-sm text-ink-soft">Need more than {cfg.qtyTiers[cfg.qtyTiers.length - 1].toLocaleString('en-IN')}, or something different? <a className="font-semibold text-sky-700 hover:underline" href={`/quote?for=${p.slug}`}>Ask for a quote</a></p>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 px-4 py-3 shadow-lift backdrop-blur lg:hidden">
-        {error && <p role="alert" className="mb-2 rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-700">{error}</p>}
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1" aria-live="polite">
-            {r.ok ? <><p className="num text-xl font-extrabold leading-tight">{unitPrice(r.unit)} <span className="text-xs font-medium text-ink-soft">a piece</span></p><p className="num text-xs text-ink-soft">{qty.toLocaleString('en-IN')} pieces, {rs2(r.total + gst)} with GST</p></> : <p className="text-xs text-amber-800">{r.error}</p>}
-          </div>
-          <button type="button" onClick={add} disabled={!r.ok || pending || uploading} className="btn-primary shrink-0">{pending ? 'Adding…' : 'Add to cart'}</button>
-        </div>
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 lg:hidden" aria-live="polite">
+        {r.ok ? <div className="flex items-center justify-between gap-4"><div className="min-w-0"><p className="num text-2xl font-extrabold leading-none tracking-tight">{rupees(total)}</p><p className="num mt-1 truncate text-xs text-ink-soft">{spec.qty > 1 ? `${unitPrice(each)} each. ` : ''}{tax}</p></div><button type="button" className="btn-primary px-6 py-3 text-base" disabled={saving || !!busy} onClick={save}>{action}</button></div> : <p className="py-1.5 text-sm font-semibold text-amber-800">{r.error}</p>}
       </div>
     </div>
   );

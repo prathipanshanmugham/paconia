@@ -1,94 +1,49 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFormState } from 'react-dom';
 import SubmitButton from '@/components/SubmitButton';
+import { Sel } from '@/components/SpecFields';
 import { placeOrder } from '@/app/actions/shop';
 import { STATES, computeTax, stateFromPin } from '@/lib/gst';
 import type { Shipping } from '@/lib/settings';
 
-type Item = { name: string; summary: string; qty: number; total: number; gstRate: number };
-type Init = { name: string; phone: string; company: string; gstin: string; line1: string; line2: string; city: string; pincode: string; stateCode: string };
-const rs2 = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+type Item = { name: string; qty: number; total: number; gstRate: number };
+type Opt = { code: string; label: string; hint: string };
+type Init = Record<'name' | 'phone' | 'email' | 'company' | 'gstin' | 'line1' | 'line2' | 'city' | 'pincode' | 'stateCode', string>;
+const rs2 = (n: number) => (n < 0 ? '-₹' : '₹') + Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), rs = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const T = ({ name, label, value, className = '', ...rest }: { name: string; label: string; value: string; className?: string } & React.InputHTMLAttributes<HTMLInputElement>) => <label className={`block text-sm ${className}`}><span className="label">{label}</span><input name={name} defaultValue={value} className="input" {...rest} /></label>;
 
-export default function CheckoutForm({ items, shipping, pickupAddress, online, credit, initial }: { items: Item[]; shipping: Shipping; pickupAddress: string; online: boolean; credit: boolean; initial: Init }) {
-  const [state, run] = useFormState(placeOrder, null);
-  const [fulfilment, setFulfilment] = useState<'COURIER' | 'PICKUP'>('COURIER');
-  const [pin, setPin] = useState(initial.pincode);
-  const [stateCode, setStateCode] = useState(initial.stateCode || '33');
-  const [pay, setPay] = useState<'ONLINE' | 'PICKUP' | 'CREDIT'>(online ? 'ONLINE' : credit ? 'CREDIT' : 'PICKUP');
-  const sub = items.reduce((a, i) => a + i.total, 0);
-  const shipCost = fulfilment === 'PICKUP' || sub >= shipping.freeAbove ? 0 : stateCode === '33' ? shipping.tamilNadu : shipping.otherStates;
-  const tax = useMemo(() => computeTax(items.map((i) => ({ amount: i.total, gstRate: i.gstRate })), shipCost, 0, fulfilment === 'PICKUP' ? initial.stateCode || '33' : stateCode), [items, shipCost, stateCode, fulfilment, initial.stateCode]);
-  const payOk = (p: string) => (p === 'ONLINE' ? online : p === 'PICKUP' ? fulfilment === 'PICKUP' : credit);
-  const effectivePay = payOk(pay) ? pay : online ? 'ONLINE' : fulfilment === 'PICKUP' ? 'PICKUP' : credit ? 'CREDIT' : pay;
-
+/** One page, no account needed. Only ways to pay that really work for this order are listed. */
+export default function CheckoutForm({ items, shipping, studio, pay, initial, selfProof }: { items: Item[]; shipping: Shipping; studio: { address: string; hours: string }; pay: Record<'PICKUP' | 'COURIER', Opt[]>; initial: Init; selfProof: boolean }) {
+  const [state, run] = useFormState(placeOrder, null), err = useRef<HTMLParagraphElement>(null);
+  const [how, setHow] = useState<'COURIER' | 'PICKUP'>('COURIER'), [st, setSt] = useState(initial.stateCode || '33'), [biz, setBiz] = useState(!!(initial.gstin || initial.company)), [code, setCode] = useState('');
+  const options = pay[how], chosen = options.find((o) => o.code === code) || options[0];
+  const sub = items.reduce((a, i) => a + i.total, 0), free = !!shipping.freeAbove && sub >= shipping.freeAbove, fee = how === 'PICKUP' || free ? 0 : st === '33' ? shipping.tamilNadu : shipping.otherStates;
+  const tax = useMemo(() => computeTax(items.map((i) => ({ amount: i.total, gstRate: i.gstRate })), fee, 0, how === 'PICKUP' ? '33' : st), [items, fee, st, how]);
+  useEffect(() => { if (state?.error) err.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [state]);
   return (
-    <form action={run} className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
-      <div className="space-y-6">
-        <section className="card-pad">
-          <h2 className="text-lg">Your details</h2>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <div><label className="label" htmlFor="name">Name</label><input id="name" name="name" defaultValue={initial.name} required className="input" autoComplete="name" /></div>
-            <div><label className="label" htmlFor="phone">Mobile</label><input id="phone" name="phone" type="tel" defaultValue={initial.phone} required className="input" autoComplete="tel" /></div>
-            <div><label className="label" htmlFor="company">Business name <span className="font-normal text-ink-faint">(optional)</span></label><input id="company" name="company" defaultValue={initial.company} className="input" autoComplete="organization" /></div>
-            <div><label className="label" htmlFor="gstin">GSTIN <span className="font-normal text-ink-faint">(for a B2B invoice)</span></label><input id="gstin" name="gstin" defaultValue={initial.gstin} className="input uppercase" maxLength={15} placeholder="33ABCDE1234F1Z5" /></div>
-          </div>
-        </section>
-
-        <section className="card-pad">
-          <h2 className="text-lg">Delivery</h2>
-          <input type="hidden" name="fulfilment" value={fulfilment} />
-          <label className="mt-4 block text-sm"><span className="label">How do you want it?</span>
-            <select className="input" value={fulfilment} onChange={(e) => setFulfilment(e.target.value as 'COURIER' | 'PICKUP')}>
-              <option value="COURIER">Courier to my address ({shipping.tamilNadu ? `₹${shipping.tamilNadu} in Tamil Nadu, ₹${shipping.otherStates} elsewhere` : 'free'}; free above ₹{shipping.freeAbove.toLocaleString('en-IN')})</option>
-              <option value="PICKUP">Pick up free from the studio</option>
-            </select>
-            {fulfilment === 'PICKUP' && <p className="hint">{pickupAddress}</p>}</label>
-          {fulfilment === 'COURIER' && (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2"><label className="label" htmlFor="line1">Address</label><input id="line1" name="line1" defaultValue={initial.line1} required className="input" autoComplete="address-line1" placeholder="Door no., street" /></div>
-              <div className="sm:col-span-2"><input name="line2" defaultValue={initial.line2} className="input" autoComplete="address-line2" placeholder="Area, landmark (optional)" aria-label="Address line 2" /></div>
-              <div><label className="label" htmlFor="city">City</label><input id="city" name="city" defaultValue={initial.city} required className="input" autoComplete="address-level2" /></div>
-              <div><label className="label" htmlFor="pincode">Pincode</label><input id="pincode" name="pincode" value={pin} required inputMode="numeric" maxLength={6} className="input" autoComplete="postal-code"
-                onChange={(e) => { const v = e.target.value.replace(/\D/g, ''); setPin(v); if (v.length === 6) setStateCode(stateFromPin(v)); }} /></div>
-              <div className="sm:col-span-2"><label className="label" htmlFor="stateCode">State</label>
-                <select id="stateCode" name="stateCode" value={stateCode} onChange={(e) => setStateCode(e.target.value)} className="input">{STATES.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</select>
-                <p className="hint">Sets GST: CGST + SGST within Tamil Nadu, IGST for other states.</p></div>
-            </div>
-          )}
-        </section>
-
-        <section className="card-pad">
-          <h2 className="text-lg">Payment</h2>
-          <input type="hidden" name="pay" value={effectivePay} />
-          <label className="mt-4 block text-sm"><span className="label">How will you pay?</span>
-            <select className="input" value={effectivePay} onChange={(e) => setPay(e.target.value as 'ONLINE' | 'PICKUP' | 'CREDIT')}>
-              <option value="ONLINE" disabled={!payOk('ONLINE')}>Pay online now: UPI, cards, net banking{!online ? ' (not available yet)' : ''}</option>
-              <option value="PICKUP" disabled={!payOk('PICKUP')}>Pay at pickup: cash or UPI{fulfilment !== 'PICKUP' ? ' (pickup orders only)' : ''}</option>
-              <option value="CREDIT" disabled={!payOk('CREDIT')}>On account, by the invoice due date{!credit ? ' (approved businesses only)' : ''}</option>
-            </select></label>
-          {!online && <p className="hint mt-2">Online payment is being set up. Choose pickup, or contact us to pay by bank transfer.</p>}
-          <label className="mt-4 block"><span className="label">Notes for this order <span className="font-normal text-ink-faint">(optional)</span></span><textarea name="notes" className="input min-h-[70px]" maxLength={800} placeholder="Deadline, delivery instructions…" /></label>
-        </section>
+    <form action={run} className="mt-7 grid items-start gap-8 lg:grid-cols-[1fr_380px]">
+      <div className="space-y-8">
+        <section><h2 className="mb-4 text-lg">Your details</h2><div className="grid gap-4 sm:grid-cols-2">
+          <T name="name" label="Name" value={initial.name} required autoComplete="name" /><T name="phone" label="Mobile number" value={initial.phone} required type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" /><T name="email" label="Email (optional)" value={initial.email} type="email" autoComplete="email" />
+          <Sel label="GST bill for a business?" value={biz ? 'yes' : 'no'} onChange={(v) => setBiz(v === 'yes')}><option value="no">No, it is for me</option><option value="yes">Yes, add my business name</option></Sel>
+          {biz && <><T name="company" label="Business name" value={initial.company} autoComplete="organization" /><T name="gstin" label="GSTIN (optional)" value={initial.gstin} maxLength={15} className="[&_input]:uppercase" placeholder="33ABCDE1234F1Z5" /></>}</div></section>
+        <section className="border-t border-line pt-7"><h2 className="mb-4 text-lg">Delivery</h2><input type="hidden" name="fulfilment" value={how} />
+          <Sel label="How do you want it?" value={how} onChange={(v) => setHow(v as 'PICKUP')}><option value="COURIER">Courier to my address{free ? ', free' : `, ${rs(shipping.tamilNadu)} in Tamil Nadu`}</option><option value="PICKUP">I will collect it from the studio, free</option></Sel>
+          {how === 'PICKUP' ? <p className="mt-3 rounded-xl bg-paper p-4 text-sm"><b>{studio.address}</b><span className="mt-0.5 block text-ink-soft">{studio.hours}. We message you when it is ready.</span></p> : (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2"><T name="line1" label="Address" value={initial.line1} required autoComplete="address-line1" className="sm:col-span-2" placeholder="Door number and street" /><T name="line2" label="Area or landmark (optional)" value={initial.line2} autoComplete="address-line2" className="sm:col-span-2" />
+              <T name="pincode" label="Pincode" value={initial.pincode} required inputMode="numeric" maxLength={6} autoComplete="postal-code" onChange={(e) => { const v = e.target.value.replace(/\D/g, ''); if (v.length === 6) setSt(stateFromPin(v)); }} /><T name="city" label="City or town" value={initial.city} required autoComplete="address-level2" />
+              <label className="block text-sm sm:col-span-2"><span className="label">State</span><select name="stateCode" className="input" value={st} onChange={(e) => setSt(e.target.value)}>{STATES.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</select></label></div>)}</section>
+        <section className="border-t border-line pt-7"><h2 className="mb-4 text-lg">Payment</h2><input type="hidden" name="pay" value={chosen?.code || ''} />
+          <Sel label="How will you pay?" value={chosen?.code || ''} onChange={setCode} hint={chosen?.hint}>{options.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}</Sel>
+          <label className="mt-4 block text-sm"><span className="label">Note for us (optional)</span><textarea name="notes" className="input min-h-[72px]" maxLength={800} placeholder="A deadline, or a delivery instruction" /></label><input name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden /></section>
       </div>
-
-      <aside className="card-pad h-fit lg:sticky lg:top-24">
-        <h2 className="text-lg">Order summary</h2>
-        <ul className="mt-3 divide-y divide-line text-sm">
-          {items.map((i, k) => <li key={k} className="flex justify-between gap-3 py-2"><span><b>{i.name}</b><br /><span className="text-xs text-ink-soft">{i.qty.toLocaleString('en-IN')} pcs</span></span><span className="num">{rs2(i.total)}</span></li>)}
-        </ul>
-        <div className="num mt-3 space-y-1.5 border-t border-line pt-3 text-sm">
-          <div className="flex justify-between"><span>Subtotal</span><span>{rs2(sub)}</span></div>
-          <div className="flex justify-between"><span>Shipping</span><span>{shipCost ? rs2(shipCost) : 'Free'}</span></div>
-          {tax.interstate ? <div className="flex justify-between text-ink-soft"><span>IGST</span><span>{rs2(tax.igst)}</span></div> : <>
-            <div className="flex justify-between text-ink-soft"><span>CGST</span><span>{rs2(tax.cgst)}</span></div>
-            <div className="flex justify-between text-ink-soft"><span>SGST</span><span>{rs2(tax.sgst)}</span></div></>}
-          <div className="flex justify-between border-t border-line pt-2 text-lg font-semibold"><span>Total</span><span>{rs2(tax.total)}</span></div>
-        </div>
-        {state?.error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{state.error}</p>}
-        <SubmitButton className="btn-primary btn-lg mt-4 w-full" pendingText="Placing order…">{effectivePay === 'ONLINE' ? 'Place order & pay' : 'Place order'}</SubmitButton>
-        <p className="mt-2 text-center text-xs text-ink-faint">We send a proof within one working day. Printing starts after you approve it.</p>
-      </aside>
+      <aside className="card-pad lg:sticky lg:top-24"><h2 className="text-lg">Your order</h2>
+        <ul className="mt-3 divide-y divide-line text-sm">{items.map((i, k) => <li key={k} className="flex justify-between gap-4 py-2.5"><span><b>{i.name}</b><span className="num block text-ink-soft">{i.qty.toLocaleString('en-IN')} {i.qty === 1 ? 'piece' : 'pieces'}</span></span><span className="num">{rs2(i.total)}</span></li>)}</ul>
+        <dl className="num space-y-1.5 border-t border-line pt-3 text-sm"><div className="flex justify-between"><dt>Delivery</dt><dd>{fee ? rs2(fee) : 'Free'}</dd></div><div className="flex justify-between text-ink-soft"><dt>GST</dt><dd>{rs2(tax.cgst + tax.sgst + tax.igst)}</dd></div><div className="flex items-baseline justify-between border-t border-line pt-3 text-base font-bold"><dt>Total</dt><dd className="text-2xl">{rs(tax.total)}</dd></div></dl>
+        {state?.error && <p ref={err} role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{state.error}</p>}
+        <SubmitButton className="btn-primary btn-lg mt-5 w-full" pendingText="Placing your order…">{chosen?.code === 'ONLINE' ? 'Place order and pay' : 'Place order'}</SubmitButton>
+        <p className="mt-3 text-sm text-ink-soft">{selfProof ? 'We start making it as soon as the payment arrives.' : 'We send a proof to check. Nothing is printed until you approve it.'}</p></aside>
     </form>
   );
 }

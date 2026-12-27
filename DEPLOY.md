@@ -4,16 +4,31 @@ Paconia runs in Docker next to Kraftshed and the Triagon ERP. The installer find
 fronts the server, joins its network and adds a site block for the Paconia domain (on a plain server it uses
 Nginx + certbot instead). Its database and uploads are separate from the other apps.
 
-## 1. Point the domain
+The live copy is on **srv2134797** (189.72.145.234) in `/opt/paconia`.
 
-At the registrar for **paconia.com**, add two **A records** to the VPS IP (the same IP Kraftshed uses):
+## Updates
 
-| Type | Name | Value |
-|---|---|---|
-| A | `@` | VPS IP |
-| A | `www` | VPS IP |
+```bash
+cd /opt/paconia && ./deploy/deploy.sh
+```
 
-## 2. Install (first time)
+This pulls the latest code, backs up the database and uploads, rebuilds, upgrades the database and restarts. It stops
+without changing anything if the backup fails.
+
+**After the December 2026 update** (photo frames, one order flow) open the Desk and do these once:
+
+1. **Settings → Business**: add the UPI ID, and the bank account if you want transfers. Website customers cannot pay
+   until one of these, or Razorpay, is set.
+2. **Stock → Count the shelf**: enter what you have, including the new frame materials (clear acrylic 2 mm, stands,
+   hooks, fixing sets, frame mailers).
+3. **Products → Rates and costs** and the three photo frames: check costs and prices against your own.
+4. **Settings → Machines**: check the list against the machines you really have.
+
+Old orders, quotes, customers and invoices are kept. Products you had already edited keep your edits.
+
+## First installation
+
+Point the domain first: two **A records**, `@` and `www`, both to the server's IP address. Then:
 
 ```bash
 ssh root@<vps-ip>
@@ -22,17 +37,17 @@ cd /opt/paconia
 bash deploy/bootstrap.sh paconia.com <your-email>
 ```
 
-`www.paconia.com` redirects to `paconia.com`. It takes 5–8 minutes and ends by printing the **owner login**. Sign in at `https://paconia.com/desk`, then:
+`www.paconia.com` redirects to `paconia.com`. It takes 5–8 minutes and ends by printing the **owner login**. Sign in at
+`https://paconia.com/desk`, change the password and add staff in **Settings → Team**, then do the four steps above.
 
-1. **Settings → Team** — change the owner password; add staff with their roles.
-2. **Settings → Business** — check address, GSTIN, bank and UPI details (printed on invoices).
-3. **Stock** — enter opening stock (use *Adjust stock → Physical count*) and correct material costs.
-4. **Catalogue → Pricing rates** — check click, lamination, cutting and laser rates against your real costs.
+## Payments
 
-## 3. Turn on online payments (Razorpay)
+Three ways, and any of them is enough:
 
-Razorpay needs the policy pages, which are already live at `/policies/terms`, `/policies/privacy`,
-`/policies/refunds` and `/policies/shipping` (have your CA or lawyer review the wording).
+- **UPI**: customers scan a code with the amount filled in and send the reference number. It appears on Today as
+  "Check a payment"; once you confirm it, the order moves on.
+- **Bank transfer**: works the same way.
+- **Razorpay** (cards, UPI, net banking; confirms by itself). Add the live keys on the server:
 
 ```bash
 cd /opt/paconia && nano .env
@@ -43,18 +58,12 @@ cd /opt/paconia && nano .env
 ```
 
 In the Razorpay dashboard add a webhook to `https://paconia.com/api/razorpay/webhook` with the events
-`payment.captured` and `order.paid`.
+`payment.captured` and `order.paid`. Razorpay asks for the policy pages: `/policies/terms`, `/policies/privacy`,
+`/policies/refunds`, `/policies/shipping` (have your CA or lawyer read them once).
 
-Until keys are set, the website offers **pay at pickup** only. `PAYMENTS_DEMO="1"` simulates payments for testing —
-never leave it on in production.
+`PAYMENTS_DEMO="1"` shows a test payment button. Never leave it on for the live site.
 
-## 4. Updates
-
-```bash
-cd /opt/paconia && ./deploy/deploy.sh      # git pull, backup, rebuild, migrate, restart
-```
-
-## 5. Backups
+## Backups
 
 `deploy/backup.sh` saves the database and all uploaded files to `/opt/paconia/backups` (kept 14 days).
 Schedule it nightly:
@@ -65,11 +74,24 @@ Schedule it nightly:
 
 Copy the `backups` folder off the server now and then (Google Drive, another machine).
 
+To go back to the version before an update:
+
+```bash
+cd /opt/paconia
+git log --oneline | head                                   # find the older version
+git checkout <older-version> && docker compose build web tools
+docker compose stop web
+docker exec -i paconia-db pg_restore -U paconia -d paconia --clean --if-exists < backups/db-<date>.dump
+docker compose up -d web
+```
+
+Run `git checkout main` before the next update.
+
 ## Useful commands
 
 ```bash
-docker compose logs -f web                       # app logs
-docker compose ps                                # status
-docker compose run --rm tools npx tsx prisma/seed.ts   # re-run seed (adds missing products/materials only)
+docker compose logs -f web                             # app logs
+docker compose ps                                      # status
+docker compose run --rm tools npx tsx prisma/seed.ts   # adds missing products and materials only
 docker exec -it paconia-db psql -U paconia paconia     # database shell
 ```

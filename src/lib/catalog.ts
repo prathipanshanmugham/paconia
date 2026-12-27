@@ -1,13 +1,15 @@
 import { db } from './db';
 import { num } from './format';
-import type { PricingSettings, MaterialInfo, ProductConfig } from './pricing';
+import { FRAME_STOCK, type PricingSettings, type MaterialInfo, type ProductConfig } from './pricing';
 
+/** door: which of the two website entrances a family belongs to. */
 export const FAMILIES = [
-  { key: 'LABELS', slug: 'labels', name: 'Labels & stickers', blurb: 'Product labels, die-cut stickers and sticker sheets, on paper, waterproof PP, clear, kraft and metallic.' },
-  { key: 'PACKAGING', slug: 'packaging', name: 'Boxes & packaging', blurb: 'Short-run product boxes, sleeves, hang tags and thank-you cards for your brand.' },
-  { key: 'POUCHES', slug: 'pouches', name: 'Printed pouches', blurb: 'Zip-lock stand-up pouches printed in full colour, with white ink on kraft.' },
-  { key: 'CARDS', slug: 'cards', name: 'Cards & invitations', blurb: 'Business cards, wedding and event invitations, with white ink on black and kraft card.' },
-  { key: 'LASER', slug: 'laser', name: 'Laser cut & engraved', blurb: 'Acrylic name boards, cake toppers, engraved leather tags and wooden coasters.' },
+  { key: 'LABELS', slug: 'labels', name: 'Labels and stickers', door: 'brand', blurb: 'Product labels, stickers cut to shape and sticker sheets, on paper, waterproof, clear, kraft and metallic stock.' },
+  { key: 'PACKAGING', slug: 'packaging', name: 'Boxes and packaging', door: 'brand', blurb: 'Product boxes, sleeves, hang tags and thank-you cards, from 25 pieces.' },
+  { key: 'POUCHES', slug: 'pouches', name: 'Pouches', door: 'brand', blurb: 'Zip-lock stand-up pouches with your printed label already applied.' },
+  { key: 'FRAMES', slug: 'photo-frames', name: 'Photo frames', door: 'gift', blurb: 'Your photo in a wooden or acrylic frame, with names and dates in English or Tamil.' },
+  { key: 'LASER', slug: 'laser', name: 'Engraved and laser-cut', door: 'gift', blurb: 'Name boards, cake toppers, leather keychains and wooden coasters.' },
+  { key: 'CARDS', slug: 'cards', name: 'Cards and invitations', door: 'gift', blurb: 'Wedding and event invitations, and business cards, with white ink on dark card.' },
 ] as const;
 export type FamilyKey = (typeof FAMILIES)[number]['key'];
 export const familyBySlug = (slug: string) => FAMILIES.find((f) => f.slug === slug);
@@ -17,11 +19,17 @@ export function toMaterialInfo(m: { code: string; name: string; price: unknown; 
   return { code: m.code, name: m.name, price: num(m.price), cost: m.cost === undefined ? undefined : num(m.cost), uom: m.uom, sheetW: m.sheetW, sheetH: m.sheetH, needsWhite: m.needsWhite, colour: m.colour };
 }
 
-/** All materials a product can use (pouch blanks are looked up by base code + size code). */
-export async function materialsFor(cfg: ProductConfig) {
+/** Codes of every stock item a product can use: its materials, pouch blanks, label paper, frame parts and add-ons. */
+export function stockCodes(cfg: ProductConfig) {
   const codes = new Set<string>(cfg.materials);
   for (const m of cfg.materials) for (const s of cfg.sizes) if (s.code) codes.add(`${m}-${s.code}`);
-  const rows = await db.material.findMany({ where: { code: { in: [...codes] }, active: true } });
+  if (cfg.labelStock) codes.add(cfg.labelStock); else if (cfg.sizes.some((s) => s.code)) codes.add('PP-WHT');
+  if (cfg.frame) FRAME_STOCK.forEach((c) => codes.add(c));
+  for (const e of cfg.extras || []) if (e.material) codes.add(e.material);
+  return [...codes];
+}
+export async function materialsFor(cfg: ProductConfig) {
+  const rows = await db.material.findMany({ where: { code: { in: stockCodes(cfg) }, active: true } });
   const map: Record<string, MaterialInfo> = {};
   for (const r of rows) map[r.code] = toMaterialInfo(r);
   return map;
@@ -46,5 +54,5 @@ export function publicMats(mats: Record<string, MaterialInfo>): Record<string, M
   return Object.fromEntries(Object.entries(mats).map(([k, m]) => [k, { ...m, cost: undefined }]));
 }
 export function publicPricing(ps: PricingSettings): PricingSettings {
-  return { ...ps, costs: { clickCmyk: 0, clickWhite: 0, lam: { gloss: 0, matte: 0, soft: 0 }, cut: { kiss: 0, through: 0, guillotine: 0, crease: 0 }, laserPerMinute: 0, pouchPrint: 0, pouchWhite: 0, setup: 0 }, targetMargin: 0, minMargin: 0 };
+  return { ...ps, costs: { clickCmyk: 0, clickWhite: 0, lam: { gloss: 0, matte: 0, soft: 0 }, cut: { kiss: 0, through: 0, guillotine: 0, crease: 0 }, laserPerMinute: 0, pouchApply: 0, frameAssembly: 0, framePerPhoto: 0, setup: 0 }, targetMargin: 0, minMargin: 0 };
 }

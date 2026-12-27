@@ -1,81 +1,57 @@
 import Link from 'next/link';
 import { db } from '@/lib/db';
 import { requireStaff } from '@/lib/auth';
-import { Badge, Empty, PageHead, Tabs } from '@/components/ui';
-import { dateShort, dateTime, inr, inr2, num, qtyFmt } from '@/lib/format';
+import { stockNeeds } from '@/lib/stock';
+import { ago, dateShort, inr, inr2, num, plural, units } from '@/lib/format';
+import { Badge, Empty, Notice, PageHead, Tabs } from '@/components/ui';
+import FilterSelect from '@/components/desk/FilterSelect';
+import { Fold } from '@/components/desk/OrderForms';
 import { VendorForm } from '@/components/desk/StockForms';
-import Icon from '@/components/desk/Icon';
-import TabSelect from '@/components/TabSelect';
-import type { MaterialCategory } from '@/generated/prisma/client';
 
 export const metadata = { title: 'Stock' };
-const CAT: Record<MaterialCategory, string> = { MEDIA: 'Print media', BLANK: 'Pouch blanks', LASER: 'Laser sheets', TONER: 'Toner', FILM: 'Lamination film', CONSUMABLE: 'Consumables', PACKING: 'Packing' };
-const PO_TONE = { DRAFT: 'muted', ORDERED: 'info', RECEIVED: 'good', CANCELLED: 'bad' } as const;
+const CATS = [['MEDIA', 'Paper and sticker sheets'], ['BLANK', 'Pouches'], ['LASER', 'Laser sheets'], ['FILM', 'Lamination film'], ['TONER', 'Toner'], ['CONSUMABLE', 'Fittings and small parts'], ['PACKING', 'Packing']] as const;
+const PO = { DRAFT: ['muted', 'Note only'], ORDERED: ['info', 'On order'], RECEIVED: ['good', 'Received'], CANCELLED: ['muted', 'Cancelled'] } as const;
+const n2 = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
-export default async function Stock({ searchParams }: { searchParams: { tab?: string; filter?: string; cat?: string } }) {
+export default async function Stock({ searchParams }: { searchParams: { tab?: string; show?: string; q?: string } }) {
   await requireStaff('stock');
-  const tab = ['materials', 'moves', 'purchases', 'vendors'].includes(searchParams.tab || '') ? searchParams.tab! : 'materials';
-  const href = (t: string) => `/desk/stock${t === 'materials' ? '' : `?tab=${t}`}`;
+  const tab = ['purchases', 'vendors'].includes(searchParams.tab || '') ? searchParams.tab! : 'items';
   return (
     <>
-      <PageHead title="Stock & purchases" actions={<><Link href="/desk/stock/po/new" className="btn-primary"><Icon name="plus" /> Purchase order</Link><Link href="/desk/stock/new" className="btn-secondary">Add material</Link></>} />
-      <Tabs current={href(tab)} items={[{ href: href('materials'), label: 'Materials' }, { href: href('moves'), label: 'Movements' }, { href: href('purchases'), label: 'Purchase orders' }, { href: href('vendors'), label: 'Vendors' }]} />
-      {tab === 'materials' && <Materials filter={searchParams.filter} cat={searchParams.cat} />}
-      {tab === 'moves' && <Moves />}
-      {tab === 'purchases' && <Purchases />}
-      {tab === 'vendors' && <Vendors />}
+      <PageHead title="Stock" actions={<><Link href="/desk/stock/count" className="btn-secondary">Count the shelf</Link><Link href="/desk/stock/po/new" className="btn-primary">New purchase</Link></>} />
+      <Tabs current={tab === 'items' ? '/desk/stock' : `/desk/stock?tab=${tab}`} items={[{ href: '/desk/stock', label: 'Materials' }, { href: '/desk/stock?tab=purchases', label: 'Purchases' }, { href: '/desk/stock?tab=vendors', label: 'Vendors' }]} />
+      {tab === 'items' ? <Items show={searchParams.show || 'all'} q={searchParams.q?.trim() || ''} /> : tab === 'purchases' ? <Purchases /> : <Vendors />}
     </>
   );
 }
 
-async function Materials({ filter, cat }: { filter?: string; cat?: string }) {
-  const all = await db.material.findMany({ orderBy: [{ category: 'asc' }, { name: 'asc' }], include: { vendor: true } });
-  const low = all.filter((m) => m.active && num(m.onHand) <= num(m.reorderLevel));
-  const list = all.filter((m) => (filter === 'low' ? low.includes(m) : true) && (cat ? m.category === cat : true));
-  const value = all.reduce((a, m) => a + num(m.onHand) * num(m.cost), 0);
+async function Items({ show, q }: { show: string; q: string }) {
+  const all = await stockNeeds(show === 'off'), low = all.filter((m) => m.low), empty = all.every((m) => m.onHand <= 0);
+  const rows = all.filter((m) => (show === 'low' ? m.low : show === 'off' ? !m.active : show === 'all' ? true : m.category === show) && (!q || `${m.name} ${m.code}`.toLowerCase().includes(q.toLowerCase())));
+  const value = all.reduce((a, m) => a + Math.max(0, m.onHand) * m.cost, 0);
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="w-64"><span className="label">Show</span><TabSelect current={filter === 'low' ? '/desk/stock?filter=low' : cat ? `/desk/stock?cat=${cat}` : '/desk/stock'} items={[{ href: '/desk/stock', label: 'All materials' }, { href: '/desk/stock?filter=low', label: `Below reorder level (${low.length})` }, ...Object.entries(CAT).map(([k, v]) => ({ href: `/desk/stock?cat=${k}`, label: v }))]} /></div>
-        <p className="ml-auto pb-2 text-sm text-ink-soft">Stock value at cost: <b className="num text-ink">{inr(value)}</b></p>
+      {empty && <div className="mb-5"><Notice tone="info">Nothing is counted yet. <Link href="/desk/stock/count" className="font-semibold underline">Count the shelf once</Link> to enter your opening stock; after that, jobs and purchases keep it up to date.</Notice></div>}
+      <form className="mb-4 flex flex-wrap items-center gap-3"><FilterSelect name="show" value={show} options={[['all', 'All materials'], ['low', `Running low (${low.length})`], ...CATS, ['off', 'No longer used']]} label="Show" className="w-full sm:w-64" /><input name="q" defaultValue={q} className="input flex-1 sm:max-w-xs" placeholder="Name or code" aria-label="Search materials" /><button className="btn-secondary">Search</button><span className="num ml-auto text-sm text-ink-soft">Worth {inr(value)} at cost</span></form>
+      <div className="card overflow-hidden">
+        {!rows.length ? <Empty title={show === 'low' ? 'Nothing is running low' : 'No materials here'} action={<Link href="/desk/stock/new" className="btn-secondary">Add a material</Link>} /> : (
+          <table className="tbl"><thead><tr><th>Material</th><th className="text-right">Here now</th><th className="hidden text-right md:table-cell">Jobs need</th><th className="hidden text-right md:table-cell">On order</th><th className="hidden text-right lg:table-cell">Cost each</th><th className="text-right">Buy</th></tr></thead>
+            <tbody>{rows.map((m) => <tr key={m.id} className="rowlink"><td><Link href={`/desk/stock/${m.code}`} className="flex items-center gap-3 font-medium hover:text-sky-700"><span aria-hidden className="h-6 w-6 shrink-0 rounded-md border border-line-strong" style={{ background: m.colour || '#fff' }} /><span>{m.name}<span className="block text-xs font-normal text-ink-faint">{m.code}</span></span></Link></td>
+              <td className="num text-right"><span className={`font-semibold ${m.short ? 'text-rose-700' : m.low ? 'text-amber-800' : ''}`}>{n2(m.onHand)}</span> <span className="text-xs text-ink-faint">{units(m.onHand, m.uom)}</span>{m.onHand < 0 && !empty && <Link href={`/desk/stock/${m.code}`} className="block text-xs font-semibold text-sky-700 hover:underline">Count this</Link>}</td><td className={`num hidden text-right md:table-cell ${m.short ? 'font-semibold text-rose-700' : 'text-ink-soft'}`}>{m.needed ? n2(m.needed) : ''}</td><td className="num hidden text-right text-ink-soft md:table-cell">{m.onOrder ? n2(m.onOrder) : ''}</td><td className="num hidden text-right text-ink-soft lg:table-cell">{inr2(m.cost)}</td>
+              <td className="text-right">{m.low ? <Link href={`/desk/stock/po/new?buy=${m.code}`} className="btn-secondary btn-sm">Buy {n2(m.buy)}</Link> : <span className="text-xs text-ink-faint">Enough</span>}</td></tr>)}</tbody></table>
+        )}
       </div>
-      <div className="card overflow-x-auto">{list.length ? <table className="tbl min-w-[760px]"><thead><tr><th>Material</th><th>Type</th><th className="text-right">On hand</th><th className="text-right">Reorder at</th><th className="text-right">Cost</th><th>Vendor</th></tr></thead>
-        <tbody>{list.map((m) => {
-          const isLow = num(m.onHand) <= num(m.reorderLevel);
-          return <tr key={m.id} className={`rowlink ${m.active ? '' : 'opacity-50'}`}>
-            <td><Link href={`/desk/stock/${m.code}`} className="flex items-center gap-2 font-semibold hover:underline">{m.colour && <span className="h-4 w-4 rounded border border-line-strong" style={{ background: m.colour }} />}{m.name}</Link><div className="mono text-xs text-ink-soft">{m.code}{m.needsWhite ? ' · white ink' : ''}</div></td>
-            <td className="text-sm">{CAT[m.category]}</td>
-            <td className={`num text-right ${isLow ? 'font-semibold text-amber-800' : ''}`}>{qtyFmt(m.onHand, 2)} {m.uom}{isLow && m.active && <div><Badge tone="warn">Reorder {qtyFmt(m.reorderQty)}</Badge></div>}</td>
-            <td className="num text-right text-ink-soft">{qtyFmt(m.reorderLevel)}</td><td className="num text-right">{inr2(m.cost)}</td><td className="text-sm">{m.vendor?.name || '—'}</td>
-          </tr>;
-        })}</tbody></table> : <Empty title="Nothing here" />}</div>
+      <div className="mt-4"><Link href="/desk/stock/new" className="btn-ghost btn-sm">Add a material</Link></div>
     </>
   );
-}
-
-async function Moves() {
-  const moves = await db.stockMove.findMany({ orderBy: { createdAt: 'desc' }, take: 200, include: { material: true } });
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(moves.map((m) => m.userId).filter(Boolean))] as string[] } }, select: { id: true, name: true } });
-  return <div className="card overflow-x-auto">{moves.length ? <table className="tbl min-w-[720px]"><thead><tr><th>When</th><th>Material</th><th>Type</th><th className="text-right">Qty</th><th>Ref / note</th><th>By</th></tr></thead>
-    <tbody>{moves.map((m) => <tr key={m.id}><td className="text-sm">{dateTime(m.createdAt)}</td><td><Link href={`/desk/stock/${m.material.code}`} className="hover:underline">{m.material.name}</Link></td><td><Badge tone={m.type === 'PURCHASE' ? 'good' : m.type === 'ISSUE' ? 'info' : 'muted'}>{m.type.toLowerCase()}</Badge></td><td className={`num text-right ${num(m.qty) < 0 ? 'text-rose-700' : 'text-leaf-700'}`}>{num(m.qty) > 0 ? '+' : ''}{qtyFmt(m.qty, 2)} {m.material.uom}</td><td className="text-sm">{m.ref && <span className="mono">{m.ref} </span>}<span className="text-ink-soft">{m.note}</span></td><td className="text-sm">{users.find((u) => u.id === m.userId)?.name || '—'}</td></tr>)}</tbody></table> : <Empty title="No movements yet" />}</div>;
 }
 
 async function Purchases() {
-  const pos = await db.purchaseOrder.findMany({ orderBy: { createdAt: 'desc' }, take: 200, include: { vendor: true, lines: true } });
-  return <div className="card overflow-x-auto">{pos.length ? <table className="tbl min-w-[720px]"><thead><tr><th>PO</th><th>Vendor</th><th>Status</th><th>Expected</th><th className="text-right">Lines</th><th className="text-right">Total</th></tr></thead>
-    <tbody>{pos.map((p) => <tr key={p.id} className="rowlink"><td><Link href={`/desk/stock/po/${p.number}`} className="mono font-semibold hover:underline">{p.number}</Link><div className="text-xs text-ink-soft">{dateShort(p.createdAt)}</div></td><td>{p.vendor.name}</td><td><Badge tone={PO_TONE[p.status]}>{p.status === 'ORDERED' && p.lines.some((l) => num(l.receivedQty) > 0) ? 'Part received' : p.status.toLowerCase()}</Badge></td><td>{dateShort(p.expectedAt)}</td><td className="num text-right">{p.lines.length}</td><td className="num text-right">{inr2(p.total)}</td></tr>)}</tbody></table>
-    : <Empty title="No purchase orders" action={<Link href="/desk/stock/po/new" className="btn-secondary">Create one</Link>} />}</div>;
+  const rows = await db.purchaseOrder.findMany({ include: { vendor: true, lines: { include: { material: true } } }, orderBy: { createdAt: 'desc' }, take: 120 });
+  return <div className="card overflow-hidden">{!rows.length ? <Empty title="No purchases yet" action={<Link href="/desk/stock/po/new" className="btn-primary">New purchase</Link>} /> : <ul className="divide-y divide-line">{rows.map((p) => { const [t, l] = PO[p.status], part = p.status === 'ORDERED' && p.lines.some((x) => num(x.receivedQty) > 0); return <li key={p.id}><Link href={`/desk/stock/po/${p.number}`} className="row4 sm:grid-cols-[1.2fr_1.5fr_170px_110px]"><span><span className="block font-semibold">{p.vendor.name}</span><span className="num text-sm text-ink-faint">{p.number}, {dateShort(p.orderedAt || p.createdAt)}</span></span><span className="truncate text-sm text-ink-soft">{p.lines.slice(0, 2).map((x) => x.material.name).join(', ')}{p.lines.length > 2 ? ` and ${p.lines.length - 2} more` : ''}</span><span className="flex flex-wrap gap-2 sm:justify-end"><Badge tone={t}>{part ? 'Part received' : l}</Badge>{p.status !== 'CANCELLED' && p.status !== 'DRAFT' && <Badge tone={p.paidAt ? 'good' : 'warn'}>{p.paidAt ? 'Paid' : 'Not paid'}</Badge>}</span><span className="num text-right font-semibold">{inr(p.total)}</span></Link></li>; })}</ul>}</div>;
 }
 
 async function Vendors() {
-  const vendors = await db.vendor.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { materials: true, pos: true } } } });
-  return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_400px]">
-      <div className="space-y-3">{vendors.map((v) => (
-        <details key={v.id} className="card p-4"><summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2"><span><b>{v.name}</b> <span className="text-sm text-ink-soft">{v.city ? `· ${v.city}` : ''} · {v._count.materials} materials · {v._count.pos} POs</span></span><span className="text-sm text-ink-soft">{v.phone}</span></summary>
-          <div className="mt-4 border-t border-line pt-4"><VendorForm v={v} /></div></details>
-      ))}{!vendors.length && <div className="card"><Empty title="No vendors yet" /></div>}</div>
-      <section className="card-pad h-fit"><h2 className="mb-3 font-semibold">Add vendor</h2><VendorForm /></section>
-    </div>
-  );
+  const rows = await db.vendor.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { materials: true } }, pos: { orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true } } } });
+  return <div className="grid items-start gap-6 lg:grid-cols-[1fr_400px]"><div className="space-y-3">{!rows.length && <div className="card"><Empty title="No vendors yet">Add the people you buy paper, pouches and acrylic from.</Empty></div>}{rows.map((v) => <Fold key={v.id} title={<>{v.name}<span className="ml-2 text-sm font-normal text-ink-soft">{[v.city, v.phone, v._count.materials ? plural(v._count.materials, 'material') : '', v.pos[0] ? `last order ${ago(v.pos[0].createdAt)}` : ''].filter(Boolean).join(', ')}</span></>}><VendorForm v={v} /></Fold>)}</div><section className="card-pad"><h2 className="mb-4 text-lg">Add a vendor</h2><VendorForm /></section></div>;
 }

@@ -1,29 +1,20 @@
 import Link from 'next/link';
 import ProductCard from '@/components/site/ProductCard';
+import ShopPick from '@/components/site/ShopPick';
 import { productCards } from '@/lib/shop';
 import { FAMILIES } from '@/lib/catalog';
-import { Tabs } from '@/components/ui';
+import { getShop } from '@/lib/settings';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Shop all products' };
+export const metadata = { title: 'All products', description: 'Photo frames, engraved gifts, invitations, labels, stickers, boxes, tags and pouches, made in Perundurai. Every price is online.' };
 
 export default async function Shop() {
-  const cards = await productCards();
+  const [cards, shop] = await Promise.all([productCards(), getShop()]);
   return (
-    <div className="wrap py-10">
-      <h1 className="text-[2.2rem]">All products</h1>
-      <p className="mb-6 mt-2 max-w-2xl text-ink-soft">The price shown is a piece at our largest standard quantity. Open a product for the exact price at your size and quantity.</p>
-      <Tabs current="/shop" items={[{ href: '/shop', label: 'All products' }, ...FAMILIES.map((f) => ({ href: `/shop/${f.slug}`, label: f.name }))]} />
-      {FAMILIES.map((f) => {
-        const list = cards.filter((c) => c.family === f.key);
-        if (!list.length) return null;
-        return (
-          <section key={f.key} className="mt-10">
-            <div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="text-2xl"><Link href={`/shop/${f.slug}`} className="hover:text-sky-700">{f.name}</Link></h2><p className="text-sm text-ink-soft">{f.blurb}</p></div></div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{list.map((p) => <ProductCard key={p.id} p={p} />)}</div>
-          </section>
-        );
-      })}
+    <div className="wrap py-8 lg:py-12">
+      <div className="flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-[2.1rem] sm:text-[2.6rem]">Everything we make</h1><p className="mt-2 max-w-xl text-ink-soft">{shop.priceWithGst ? 'Prices include GST.' : 'GST is added at checkout.'} Open a product to see it in 3D and get your exact price.</p></div><ShopPick current="" /></div>
+      {FAMILIES.slice().sort((a, z) => Number(z.door === 'gift') - Number(a.door === 'gift')).map((f) => { const list = cards.filter((c) => c.family === f.key); return list.length ? (
+        <section key={f.key} className="mt-12"><div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-t border-line pt-7"><div><h2 className="text-2xl">{f.name}</h2><p className="mt-1 text-ink-soft">{f.blurb}</p></div>{list.length > 3 && <Link href={`/shop/${f.slug}`} className="font-semibold text-sky-700 hover:underline">See all</Link>}</div><div className="grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">{list.map((p) => <ProductCard key={p.id} p={p} withGst={shop.priceWithGst} />)}</div></section>) : null; })}
     </div>
   );
 }

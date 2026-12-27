@@ -24,9 +24,9 @@ export default function FoldingStory() {
   useEffect(() => {
     let dead = false, stage: import('@/components/three/Stage').Stage | null = null;
     (async () => {
-      const [{ Stage, webglOk }, { buildFoldingBox }] = await Promise.all([import('@/components/three/Stage'), import('@/components/three/mockup')]);
+      const [{ Stage, webglOk }, { buildFoldingBox, loadFonts }] = await Promise.all([import('@/components/three/Stage'), import('@/components/three/mockup')]);
       if (dead || !host.current || !webglOk()) return;
-      await document.fonts?.ready;
+      await loadFonts(); if (dead || !host.current) return;
       const s = new Stage(host.current); stage = s; s.fixedView = true;
       const box = buildFoldingBox(6, 4, 9);
       const shot = (t: number, elev: number, fill: number) => { box.setFold(t); s.view.azimuth = -0.3; s.view.elevation = elev; s.set(box.group); s.frame(fill); return { d: s.view.distance, target: s.target.clone() }; };
@@ -52,10 +52,10 @@ export default function FoldingStory() {
 
   return (
     <section ref={section} aria-label="How a box is made" className={reduced ? 'border-y border-line bg-white' : 'relative h-[320vh] border-y border-line bg-white'}>
-      <div className={reduced ? 'wrap grid items-center gap-8 py-14 lg:grid-cols-[0.9fr_1.1fr]' : 'sticky top-16 flex h-[calc(100svh-4rem)] flex-col overflow-hidden lg:top-[4.5rem] lg:h-[calc(100svh-4.5rem)]'}>
+      <div className={reduced ? 'wrap grid items-center gap-8 py-14 lg:grid-cols-[0.9fr_1.1fr]' : 'sticky top-0 flex h-[100svh] flex-col overflow-hidden lg:top-[79px] lg:h-[calc(100svh-79px)]'}>
         <div className={reduced ? 'contents' : 'wrap grid h-full w-full grid-rows-[1fr_auto] items-center gap-4 py-6 lg:grid-cols-[0.85fr_1.15fr] lg:grid-rows-1 lg:gap-10'}>
           <div className="order-2 lg:order-1">
-            <h2 className="text-[1.75rem] leading-tight">From a flat sheet to your box</h2>
+            <h2 className="text-[1.9rem] leading-tight sm:text-[2.2rem]">From a flat sheet to your box</h2>
             {reduced ? (
               <ol className="mt-5 space-y-4">{STEPS.map((s) => <li key={s.title}><h3 className="text-lg">{s.title}</h3><p className="mt-1 text-[15px] text-ink-soft">{s.body}</p></li>)}</ol>
             ) : (

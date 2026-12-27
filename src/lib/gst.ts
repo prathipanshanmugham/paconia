@@ -1,6 +1,8 @@
 import { round2 } from './format';
 
 export const SELLER_STATE_CODE = '33'; // Tamil Nadu
+/** GST rates in force since 22 September 2025 (12% and 28% were removed; 40% does not apply to anything made here). */
+export const GST_RATES = [0, 5, 18];
 
 export const STATES: { code: string; name: string }[] = [
   ['35', 'Andaman and Nicobar Islands'], ['37', 'Andhra Pradesh'], ['12', 'Arunachal Pradesh'], ['18', 'Assam'], ['10', 'Bihar'],
@@ -63,7 +65,10 @@ export function checkGstin(g?: string | null): { ok: boolean; stateCode?: string
 
 export type TaxLine = { amount: number; gstRate: number };
 export type TaxResult = {
-  taxable: number; cgst: number; sgst: number; igst: number; total: number; interstate: boolean;
+  taxable: number; cgst: number; sgst: number; igst: number;
+  /** Paise added or removed so the total is a whole rupee. Shown as its own line. */
+  roundOff: number;
+  total: number; interstate: boolean;
   byRate: { rate: number; taxable: number; tax: number }[]; shippingRate: number;
 };
 
@@ -82,15 +87,20 @@ export function computeTax(lines: TaxLine[], shipping: number, discount: number,
     map.set(l.gstRate, (map.get(l.gstRate) || 0) + l.amount - share);
   }
   if (shipping > 0) map.set(shippingRate, (map.get(shippingRate) || 0) + shipping);
-  const byRate = [...map.entries()].sort((a, b) => a[0] - b[0]).map(([rate, taxable]) => ({ rate, taxable: round2(taxable), tax: round2((taxable * rate) / 100) }));
+  // CGST and SGST are each worked out at half the rate, so they are always equal
+  const byRate = [...map.entries()].sort((a, b) => a[0] - b[0]).map(([rate, t]) => {
+    const taxable = round2(t), half = round2((taxable * rate) / 200);
+    return { rate, taxable, half, tax: interstate ? round2((taxable * rate) / 100) : round2(half * 2) };
+  });
   const taxable = round2(byRate.reduce((a, r) => a + r.taxable, 0));
   let cgst = 0, sgst = 0, igst = 0;
   for (const r of byRate) {
     if (interstate) igst += r.tax;
-    else { const half = round2(r.tax / 2); cgst += half; sgst += round2(r.tax - half); }
+    else { cgst += r.half; sgst += r.half; }
   }
   cgst = round2(cgst); sgst = round2(sgst); igst = round2(igst);
-  return { taxable, cgst, sgst, igst, total: round2(taxable + cgst + sgst + igst), interstate, byRate, shippingRate };
+  const exact = round2(taxable + cgst + sgst + igst), total = Math.round(exact);
+  return { taxable, cgst, sgst, igst, roundOff: round2(total - exact), total, interstate, byRate, shippingRate };
 }
 
 /** Indian financial year label for a date, e.g. 26-27 for Nov 2026. */

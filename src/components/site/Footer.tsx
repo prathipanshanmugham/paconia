@@ -4,40 +4,16 @@ import { FAMILIES } from '@/lib/catalog';
 import { Logo } from '@/components/ui';
 
 export default async function Footer() {
-  const b = await getBusiness();
+  const b = await getBusiness(), col = 'space-y-2.5 text-[15px] text-ink-soft [&_a:hover]:text-ink [&_a:hover]:underline';
   return (
-    <footer className="mt-20 border-t border-line bg-white">
-      <div className="wrap grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
-        <div>
-          <Logo className="h-14" />
-          <p className="mt-4 max-w-xs text-sm text-ink-soft">Custom labels, boxes, pouches, cards and laser-cut pieces, printed in small runs at our studio in Perundurai.</p>
-        </div>
-        <div>
-          <h2 className="text-sm font-semibold">Products</h2>
-          <ul className="mt-3 space-y-2 text-sm text-ink-soft">{FAMILIES.map((f) => <li key={f.key}><Link href={`/shop/${f.slug}`} className="hover:text-ink">{f.name}</Link></li>)}</ul>
-        </div>
-        <div>
-          <h2 className="text-sm font-semibold">Help</h2>
-          <ul className="mt-3 space-y-2 text-sm text-ink-soft">
-            <li><Link href="/quote" className="hover:text-ink">Bulk and custom quotes</Link></li>
-            <li><Link href="/track" className="hover:text-ink">Track an order</Link></li>
-            <li><Link href="/artwork-guide" className="hover:text-ink">Artwork guide</Link></li>
-            <li><Link href="/account" className="hover:text-ink">My orders and invoices</Link></li>
-          </ul>
-        </div>
-        <div>
-          <h2 className="text-sm font-semibold">Studio</h2>
-          <address className="mt-3 text-sm not-italic text-ink-soft">{b.address}, {b.city} {b.pincode}<br />{b.hours}</address>
-          <p className="mt-2 text-sm"><a href={`tel:${b.phone.replace(/\s/g, '')}`} className="font-semibold hover:underline">{b.phone}</a></p>
-          <p className="text-sm"><a href={`https://wa.me/${b.whatsapp}`} className="text-sky-700 hover:underline">WhatsApp us</a></p>
-        </div>
+    <footer className="border-t border-line bg-paper">
+      <div className="wrap grid grid-cols-2 gap-x-6 gap-y-10 py-12 lg:grid-cols-[1.5fr_1fr_1fr_1.2fr]">
+        <div className="col-span-2 lg:col-span-1"><Logo className="h-16" /><p className="mt-4 max-w-xs text-ink-soft">Photo frames, gifts and packaging, made in small runs in Perundurai.</p></div>
+        <nav aria-label="Products"><h2 className="mb-3 text-base">Products</h2><ul className={col}>{[...FAMILIES].sort((a, z) => Number(z.key === 'FRAMES') - Number(a.key === 'FRAMES')).map((f) => <li key={f.key}><Link href={`/shop/${f.slug}`}>{f.name}</Link></li>)}</ul></nav>
+        <nav aria-label="Help"><h2 className="mb-3 text-base">Help</h2><ul className={col}><li><Link href="/track">Track an order</Link></li><li><Link href="/quote">Bulk orders</Link></li><li><Link href="/artwork-guide">Preparing your files</Link></li><li><Link href="/account">My orders</Link></li><li><Link href="/policies/refunds">Cancellations and refunds</Link></li><li><Link href="/policies/shipping">Delivery and pickup</Link></li></ul></nav>
+        <div className="col-span-2 lg:col-span-1"><h2 className="mb-3 text-base">Studio</h2><address className="text-[15px] not-italic text-ink-soft">{b.address}, {b.city} {b.pincode}<br />{b.hours}</address><p className="mt-3"><a href={`tel:${b.phone.replace(/\s/g, '')}`} className="font-semibold hover:underline">{b.phone}</a></p><p className="mt-1"><a href={`https://wa.me/${b.whatsapp}`} className="font-semibold text-sky-700 hover:underline">WhatsApp us</a></p></div>
       </div>
-      <div className="border-t border-line">
-        <div className="wrap flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-ink-faint">
-          <span>{b.legalName}. GSTIN {b.gstin}</span>
-          <nav className="flex flex-wrap gap-4" aria-label="Policies"><Link href="/policies/terms" className="hover:text-ink">Terms</Link><Link href="/policies/privacy" className="hover:text-ink">Privacy</Link><Link href="/policies/refunds" className="hover:text-ink">Refunds</Link><Link href="/policies/shipping" className="hover:text-ink">Shipping</Link></nav>
-        </div>
-      </div>
+      <div className="border-t border-line"><div className="wrap flex flex-wrap items-center justify-between gap-3 py-5 text-sm text-ink-soft"><span>{b.tradeName} is a brand of {b.legalName}.{b.gstin && ` GSTIN ${b.gstin}`}</span><span className="flex gap-5"><Link href="/policies/terms" className="hover:underline">Terms</Link><Link href="/policies/privacy" className="hover:underline">Privacy</Link></span></div></div>
     </footer>
   );
 }

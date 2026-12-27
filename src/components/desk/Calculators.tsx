@@ -1,7 +1,9 @@
 'use client';
 import { useMemo, useState, type ReactNode } from 'react';
-import { blankSize, fitUps, price, tierPrices, FINISH_LABEL, type MaterialInfo, type PricingSettings, type Spec } from '@/lib/pricing';
-import type { ProductLite } from './LineBuilder';
+import { blankSize, fitUps, price, startSpec, tierPrices, type MaterialInfo, type PricingSettings, type Spec } from '@/lib/pricing';
+import { GST_RATES } from '@/lib/gst';
+import SpecFields, { LOOK_FIELDS, Sel } from '@/components/SpecFields';
+import type { ProductLite } from './Builder';
 
 const rs = (n: number, d = 2) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
 const f1 = (n: number, d = 1) => n.toLocaleString('en-IN', { maximumFractionDigits: d });
@@ -28,17 +30,15 @@ function SheetPicture({ sw, sh, pw, ph, nx, ny, gap, margin }: { sw: number; sh:
   const s = 260 / Math.max(sw, sh);
   const ox = (sw - (nx * pw + (nx - 1) * gap)) / 2, oy = (sh - (ny * ph + (ny - 1) * gap)) / 2;
   const cells = [];
-  for (let x = 0; x < Math.min(nx, 60); x++) for (let y = 0; y < Math.min(ny, 60); y++) cells.push(<rect key={`${x}-${y}`} x={(ox + x * (pw + gap)) * s} y={(oy + y * (ph + gap)) * s} width={pw * s} height={ph * s} rx={1.5} fill="#E2EFC6" stroke="#6A9A1F" strokeWidth={0.8} />);
-  return <svg viewBox={`-4 -4 ${sw * s + 8} ${sh * s + 8}`} className="mx-auto h-[280px] w-auto" role="img" aria-label={`${nx} by ${ny} layout on the sheet`}><rect width={sw * s} height={sh * s} fill="#fff" stroke="#C5CEC6" /><rect x={margin * s} y={margin * s} width={(sw - 2 * margin) * s} height={(sh - 2 * margin) * s} fill="none" stroke="#C5CEC6" strokeDasharray="3 3" />{cells}</svg>;
+  for (let x = 0; x < Math.min(nx, 60); x++) for (let y = 0; y < Math.min(ny, 60); y++) cells.push(<rect key={`${x}-${y}`} x={(ox + x * (pw + gap)) * s} y={(oy + y * (ph + gap)) * s} width={pw * s} height={ph * s} rx={1.5} fill="#CFEBF8" stroke="#1E93CB" strokeWidth={0.8} />);
+  return <svg viewBox={`-4 -4 ${sw * s + 8} ${sh * s + 8}`} className="mx-auto h-[280px] w-auto" role="img" aria-label={`${nx} by ${ny} layout on the sheet`}><rect width={sw * s} height={sh * s} fill="#fff" stroke="#BFCDD4" /><rect x={margin * s} y={margin * s} width={(sw - 2 * margin) * s} height={(sh - 2 * margin) * s} fill="none" stroke="#BFCDD4" strokeDasharray="3 3" />{cells}</svg>;
 }
 
 export default function Calculators({ products, mats, ps }: { products: ProductLite[]; mats: Record<string, MaterialInfo>; ps: PricingSettings }) {
   const [tool, setTool] = useState<(typeof TOOLS)[number][0]>('quick');
   return (
-    <div className="grid gap-6 lg:grid-cols-[230px_1fr]">
-      <nav className="flex gap-1 overflow-x-auto lg:flex-col" aria-label="Calculators">
-        {TOOLS.map(([k, t, d]) => <button key={k} type="button" onClick={() => setTool(k)} className={`shrink-0 rounded-lg px-3 py-2 text-left text-sm ${tool === k ? 'bg-ink text-white' : 'hover:bg-mist'}`} aria-pressed={tool === k}><span className="block font-semibold">{t}</span><span className={`hidden text-xs lg:block ${tool === k ? 'text-white/70' : 'text-ink-soft'}`}>{d}</span></button>)}
-      </nav>
+    <div className="max-w-4xl space-y-5">
+      <Sel className="max-w-md" label="What do you want to work out?" value={tool} onChange={(v) => setTool(v as typeof tool)}>{TOOLS.map(([k, t, d]) => <option key={k} value={k}>{t}: {d.toLowerCase()}</option>)}</Sel>
       <section className="card-pad min-w-0">
         {tool === 'quick' && <Quick products={products} mats={mats} ps={ps} />}
         {tool === 'ups' && <Ups ps={ps} />}
@@ -57,26 +57,21 @@ export default function Calculators({ products, mats, ps }: { products: ProductL
 function Quick({ products, mats, ps }: { products: ProductLite[]; mats: Record<string, MaterialInfo>; ps: PricingSettings }) {
   const [pid, setPid] = useState(products[0]?.id);
   const p = products.find((x) => x.id === pid) || products[0];
-  const [spec, setSpec] = useState<Spec>({ size: 0, material: p.config.materials[0], finish: p.config.finishes[0], qty: p.config.qtyTiers[1] || p.config.minQty, sides: 1, extras: [] });
+  const [spec, setSpec] = useState<Spec>(() => startSpec(p.config, mats));
   const r = useMemo(() => price(p.model, p.config, spec, mats, ps), [p, spec, mats, ps]);
   const tiers = useMemo(() => tierPrices(p.model, p.config, spec, mats, ps), [p, spec, mats, ps]);
-  const label = (c: string) => mats[c]?.name || Object.values(mats).find((m) => m.code.startsWith(c + '-'))?.name.replace(/\s*\(.*\)$/, '') || c;
   return (
     <div>
-      <h2 className="text-lg font-semibold">Quick price</h2>
+      <h2 className="text-lg">Price of any product</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <label className="text-sm sm:col-span-3"><span className="label">Product</span><select className="input" value={p.id} onChange={(e) => { const np = products.find((x) => x.id === e.target.value)!; setPid(np.id); setSpec({ size: 0, material: np.config.materials[0], finish: np.config.finishes[0], qty: np.config.qtyTiers[1] || np.config.minQty, sides: 1, extras: [] }); }}>{products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label className="text-sm"><span className="label">Size</span><select className="input" value={String(spec.size)} onChange={(e) => setSpec({ ...spec, size: e.target.value === 'custom' ? 'custom' : Number(e.target.value), w: p.config.sizes[0].w, h: p.config.sizes[0].h, d: p.config.sizes[0].d })}>{p.config.sizes.map((s, i) => <option key={i} value={i}>{s.label}</option>)}{p.config.custom && <option value="custom">Custom…</option>}</select></label>
-        <label className="text-sm"><span className="label">Material</span><select className="input" value={spec.material} onChange={(e) => setSpec({ ...spec, material: e.target.value })}>{p.config.materials.map((c) => <option key={c} value={c}>{label(c)}</option>)}</select></label>
-        <label className="text-sm"><span className="label">Finish</span><select className="input" value={spec.finish} onChange={(e) => setSpec({ ...spec, finish: e.target.value })}>{p.config.finishes.map((f) => <option key={f} value={f}>{FINISH_LABEL[f] || f}</option>)}</select></label>
-        {spec.size === 'custom' && <><N label="Width" suffix="mm" value={spec.w || 0} set={(w) => setSpec({ ...spec, w })} /><N label="Height" suffix="mm" value={spec.h || 0} set={(h) => setSpec({ ...spec, h })} />{p.config.form !== 'flat' && <N label="Depth" suffix="mm" value={spec.d || 0} set={(d) => setSpec({ ...spec, d })} />}</>}
-        {p.config.sides && <label className="text-sm"><span className="label">Sides</span><select className="input" value={spec.sides} onChange={(e) => setSpec({ ...spec, sides: Number(e.target.value) as 1 | 2 })}><option value={1}>One</option><option value={2}>Both</option></select></label>}
+        <Sel className="sm:col-span-2" label="Product" value={p.id} onChange={(v) => { const np = products.find((x) => x.id === v)!; setPid(np.id); setSpec(startSpec(np.config, mats)); }}>{products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Sel>
         <N label="Quantity" value={spec.qty} set={(qty) => setSpec({ ...spec, qty: Math.floor(qty) })} step="1" />
       </div>
+      <SpecFields cfg={p.config} spec={spec} mats={mats} onChange={setSpec} show={[...LOOK_FIELDS, 'extras']} className="mt-3 grid gap-3 sm:grid-cols-3" />
       {r.ok ? <>
-        <Out rows={[['Per piece', rs(r.unit, r.unit < 10 ? 3 : 2), true], ['Total before GST', rs(r.total)], [`With GST ${p.gstRate}%`, rs(r.total * (1 + p.gstRate / 100))], ...(r.ups ? [['Layout', `${r.ups} per sheet · ${r.sheets} sheets`] as [string, string]] : []), ...(r.minutes ? [['Laser time', `${f1(r.minutes)} min`] as [string, string]] : [])]} />
-        <details className="mt-3 text-sm"><summary className="cursor-pointer text-ink-soft">Breakdown</summary><ul className="mt-2 space-y-1">{r.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-3"><span>{b.label}</span><span className="num">{rs(b.amount)}</span></li>)}</ul></details>
-        <div className="mt-4 flex flex-wrap gap-2">{tiers.map((t) => <span key={t.qty} className="chip">{t.qty.toLocaleString('en-IN')} → {t.unit !== null ? rs(t.unit, t.unit < 10 ? 3 : 2) : '—'}</span>)}</div>
+        <Out rows={[['Each', rs(r.unit), true], ['Total before GST', rs(r.total)], [`With ${p.gstRate}% GST`, rs(r.total * (1 + p.gstRate / 100))], ...(r.ups ? [['Layout', `${r.ups} on a sheet, ${r.sheets} sheet${r.sheets === 1 ? '' : 's'}`] as [string, string]] : []), ...(r.minutes ? [['Laser time', `${f1(r.minutes)} min`] as [string, string]] : [])]} />
+        <h3 className="mt-5 text-base">If they order more</h3><ul className="num mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">{tiers.map((t) => <li key={t.qty} className="flex justify-between border-b border-line py-1.5"><span>{t.qty.toLocaleString('en-IN')} pieces</span><b>{t.unit !== null ? `${rs(t.unit)} each` : 'Not possible'}</b></li>)}</ul>
+        <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold text-sky-700">How this price is made</summary><ul className="mt-2 space-y-1">{r.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-3"><span>{b.label}</span><span className="num">{rs(b.amount)}</span></li>)}</ul></details>
       </> : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{r.error}</p>}
     </div>
   );
@@ -174,7 +169,7 @@ function Gst() {
       <h2 className="text-lg font-semibold">GST</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-4">
         <N label="Amount" suffix="₹" value={amt} set={setAmt} />
-        <label className="text-sm"><span className="label">Rate</span><select className="input" value={rate} onChange={(e) => setRate(Number(e.target.value))}>{[5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}</select></label>
+        <label className="text-sm"><span className="label">Rate</span><select className="input" value={rate} onChange={(e) => setRate(Number(e.target.value))}>{GST_RATES.map((r) => <option key={r} value={r}>{r}%</option>)}</select></label>
         <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" checked={incl} onChange={(e) => setIncl(e.target.checked)} className="h-4 w-4 accent-leaf-600" />Amount includes GST</label>
         <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" checked={inter} onChange={(e) => setInter(e.target.checked)} className="h-4 w-4 accent-leaf-600" />Other state (IGST)</label>
       </div>

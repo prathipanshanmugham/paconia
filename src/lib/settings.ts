@@ -8,6 +8,8 @@ export type Business = {
 };
 export type Shipping = { tamilNadu: number; otherStates: number; freeAbove: number; pickup: boolean };
 export type InvoicePrefs = { prefix: string; creditDays: number; terms: string };
+/** Website prices shown with GST (what people pay) or without it; and the largest order a new customer may pay for at pickup. */
+export type ShopPrefs = { priceWithGst: boolean; pickupLimit: number };
 
 export const DEFAULT_BUSINESS: Business = {
   legalName: 'Triagon Ventures', tradeName: 'Paconia', gstin: '33CQCPV5278D1ZO',
@@ -21,6 +23,8 @@ export const DEFAULT_INVOICE: InvoicePrefs = {
   terms: 'Goods printed to an approved proof cannot be returned. Colour may vary slightly from screen. Payment due by the date shown. Subject to Erode jurisdiction.',
 };
 
+export const DEFAULT_SHOP: ShopPrefs = { priceWithGst: true, pickupLimit: 2000 };
+
 async function read<T>(key: string, def: T): Promise<T> {
   const row = await db.setting.findUnique({ where: { key } });
   return { ...def, ...((row?.value as object) || {}) } as T;
@@ -29,16 +33,22 @@ async function read<T>(key: string, def: T): Promise<T> {
 export const getBusiness = () => read<Business>('business', DEFAULT_BUSINESS);
 export const getShipping = () => read<Shipping>('shipping', DEFAULT_SHIPPING);
 export const getInvoicePrefs = () => read<InvoicePrefs>('invoice', DEFAULT_INVOICE);
+export const getShop = () => read<ShopPrefs>('shop', DEFAULT_SHOP);
+
+/** Fills anything missing in saved settings with the defaults, at every level, so new rates never come out blank. */
+function deepFill<T>(def: T, val: unknown): T {
+  if (def && typeof def === 'object' && !Array.isArray(def)) {
+    const v = (val && typeof val === 'object' ? val : {}) as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...v };
+    for (const [k, d] of Object.entries(def as Record<string, unknown>)) out[k] = deepFill(d, v[k]);
+    return out as T;
+  }
+  if (typeof def === 'number') return (typeof val === 'number' && Number.isFinite(val) ? val : def) as T;
+  return (val === undefined || val === null ? def : val) as T;
+}
 export async function getPricing(): Promise<PricingSettings> {
   const row = await db.setting.findUnique({ where: { key: 'pricing' } });
-  const v = (row?.value || {}) as Partial<PricingSettings>;
-  const d = DEFAULT_PRICING;
-  return {
-    ...d, ...v,
-    sheet: { ...d.sheet, ...(v.sheet || {}) }, clicks: { ...d.clicks, ...(v.clicks || {}) }, lam: { ...d.lam, ...(v.lam || {}) },
-    cut: { ...d.cut, ...(v.cut || {}) }, pouch: { ...d.pouch, ...(v.pouch || {}) },
-    laser: { ...d.laser, ...(v.laser || {}), cutSpeed: { ...d.laser.cutSpeed, ...(v.laser?.cutSpeed || {}) } },
-  };
+  return deepFill(DEFAULT_PRICING, row?.value);
 }
 export async function saveSetting(key: string, value: object) {
   await db.setting.upsert({ where: { key }, create: { key, value }, update: { value } });

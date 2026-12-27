@@ -1,77 +1,103 @@
 # Paconia
 
-Website and in-house ERP for **Paconia** (Triagon Ventures, Perundurai, Erode) — custom labels, stickers, boxes,
-pouches, cards and laser-cut work, printed on the Phase 1 unit: OKI Pro 9542 (CMYK + white, SRA3), Toyocut B13
-cutter, CO2 laser, 380 mm laminator, 20" guillotine and the finishing bench.
+Website and in-house system for **Paconia** (Triagon Ventures, Perundurai, Erode): photo frames, labels, stickers,
+boxes, pouches, cards and engraved gifts, made in Paconia's own unit.
 
 One app, two sides:
 
 | Area | Who | What it does |
 |---|---|---|
-| **Website** (`/`) | Customers | Live price configurator for 14 products, artwork upload, cart, checkout (Razorpay, pay at pickup, or credit for approved B2B accounts), proof approval, order tracking, GST invoices |
-| **Desk** (`/desk`) | Staff | Today board, orders (website, walk-in, B2B), proofs, production board by machine, job tickets, quotes and enquiries, customers with credit terms, accounts (invoices, payments, receivables, expenses, GST summary + CSV), stock with purchase orders and goods receipt, catalogue and pricing rates, calculators, settings, team logins |
+| **Website** (`/`) | Customers | 17 products with live price and 3D preview, photo frames made from the customer's own photos, cart, checkout with or without an account, and one private page per order to check the proof, pay, send files and download bills |
+| **Desk** (`/desk`) | Staff | Today (a to-do list), orders, quotes, production board, customers, stock and purchases, money and GST, products and prices, settings |
 
-Every price — website, counter orders, quotes and calculators — comes from one engine (`src/lib/pricing.ts`).
-It returns both the selling price and the studio's cost (materials at cost price plus printing, film, cutting,
-laser and setup costs), so every quote line and order shows its margin to the staff who may see costs (owner,
-manager, accounts, designer). Quotes expire on their own at the end of their validity and are renewed at
-today's rates. The engine works from:
-SRA3 imposition for sheet work, blank + print cost for pouches, machine time for laser work, plus the rates in
-**Desk → Catalogue → Pricing rates** and each material's price in **Stock**.
+## How an order moves
 
-GST follows the September 2025 rates: boxes and cartons (4819) 5%; labels and tags (4821), printed matter (4911),
-cards (4909), pouches and acrylic (3923/3926) 18%; wood (4421) and leather (4205) 5%. CGST + SGST inside Tamil Nadu,
-IGST elsewhere, chosen from the delivery pincode or GSTIN.
+One set of rules (`src/lib/flow.ts`) decides what an order is waiting for. The website, the Desk and the AI tools all
+read it, so they never disagree.
+
+1. **Ordered** on the website, at the counter, from an accepted quote or by an AI agent.
+2. **Artwork**: staff send a proof; the customer approves it or asks for changes on their private page. Photo frames
+   skip this step because the customer places the photos and words themselves and confirms them before ordering.
+3. **Payment rule**, set per order: full payment first, half now, pay at pickup, or on account (credit).
+   *Nothing is printed until the artwork is approved and the rule is met.* Production then starts by itself and the
+   ready date is worked out in working days.
+4. **Making**: the board shows only the stages each job needs. Finishing the first stage takes the material out of stock.
+5. **Hand-over**: the balance has to be in before goods leave (the owner or manager can let an order go and collect
+   later). The GST invoice is made at hand-over.
+6. **After**: money still owed, refunds and credit notes stay on Today until they are settled.
+
+Website orders nobody pays for close after 7 days. Quotes expire at the end of their last day and are renewed at
+today's rates; special rates are kept.
+
+## Prices and margins
+
+Every price comes from one engine (`src/lib/pricing.ts`): sheet layout for print work, label plus blank for pouches,
+machine time for laser work, and photo, board, cover and assembly for frames. It returns the selling price and the
+studio's cost, so every quote line and order shows its margin to the roles that may see costs. Rate × quantity always
+equals the line total, and bills round to the whole rupee. Rates are in **Desk → Products → Rates and costs**, material costs in
+**Desk → Stock**.
+
+GST (check with your CA): boxes 4819 5%; labels and tags 4821, cards 4909, printed matter 4911, pouches 3923 and
+acrylic 3926 18%; wood 4421, wooden frames 4414 and leather 4205 5%. CGST + SGST inside Tamil Nadu, IGST elsewhere.
+
+## Photo frames
+
+Wooden, acrylic and collage (4, 6 or 9 photos). The customer uploads photos, moves and zooms each one, picks a border,
+pattern, photo shape, table or wall fixing and lettering, and types names in English or Tamil. Small photos are flagged
+before ordering. Each order gives the studio three ready files: the photo print sheet, the laser cutting file and the
+engraving file (`src/lib/frameArt.ts`), sized for one 600 × 400 mm sheet on the laser.
 
 ## AI agents (MCP) and API
 
-Like the Triagon ERP, Paconia has an MCP endpoint so Claude can work with it. The owner creates keys in
-**Desk → Setup → AI & API access**; each key acts as one team member (their role applies), is read-only or
-read-and-write, and every change it makes is logged with the key's name.
+The owner creates connections in **Desk → Settings → AI access**. Each one works as one team member (their role
+applies), can only look or can also change things, and every change is logged with its name.
 
 - Claude custom connector: `https://paconia.com/mcp/<key>`
 - MCP clients that send headers: `POST https://paconia.com/mcp` with `Authorization: Bearer <key>`
-- Scripts: `GET /api/v1/tools` lists tools; `POST /api/v1/tools/<name>` with a JSON body runs one
+- Scripts: `GET /api/v1/tools` lists the tools; `POST /api/v1/tools/<name>` with a JSON body runs one
 
-27 tools: today's overview, products, exact pricing with cost and margin, orders, quotes, customers, stock,
-production board, enquiries, reports (sales, margins, receivables, GST, expenses), and with a write key: customers,
-quotes (create, renew, mark sent/declined, convert), orders, payments, starting production, moving jobs, issuing and
-adjusting stock, dispatch/delivery/cancel, expenses and enquiries.
+30 tools: 13 that look things up (today, products, exact prices with margin, orders, quotes, customers, stock,
+production, enquiries, reports) and 17 that change things (customers, quotes, orders, payments, refunds, invoices,
+credit notes, artwork approval, jobs, hand-over, stock, expenses, enquiries). They follow the same order rules as the Desk.
 
 ## Product pictures
 
-- **Live 3D mockups** (three.js, loaded only in the browser): the product page and the home price panel show a real-time model with paper, kraft, foil, clear, acrylic, wood and leather surfaces. It updates as the customer changes size, material or finish, and shows their uploaded logo. Drag to turn it. Without WebGL it falls back to the flat drawing.
-- **Stills** for cards, the home strip and the cart are pre-rendered from the same models into `public/mockups/<slug>.webp`. After adding a product, run the app and `python3 scripts/render_mockups.py http://localhost:3000 <slug>`.
-- **Real photos**: Desk → Catalogue → a product → Photos (up to 8, JPG/PNG/WebP). They appear next to the 3D view on the product page, and the first one becomes the picture on product cards. Product photos are public; artwork stays private.
-- Home page motion: the hero model turns as you scroll, a printed sheet folds into a box in a pinned section, the order steps fill a timeline, and sections reveal. All of it switches off for visitors who ask for reduced motion.
+- **3D previews** (three.js, browser only) change with size, material, finish, words and photos. Without WebGL the page
+  shows the still picture.
+- **Stills** for cards and the home page are made from the same models. After adding a product, run the app and
+  `python3 scripts/render_mockups.py http://localhost:3000 <slug>` (add `shelf` for the five frames on the home page).
+- **Real photos**: Desk → Products → a product → Photos (up to 8). The first one becomes the card picture.
+- Page motion (folding box, order steps, product strip, reveals) switches off for visitors who ask for reduced motion.
 
 ## Roles
 
 | Role | Can use |
 |---|---|
-| Owner | Everything, including team logins |
-| Manager | Everything except team logins |
-| Designer | Today, orders and proofs, production, quotes, customers, tools |
-| Operator | Today, orders, production, stock, tools |
-| Accounts | Today, orders, quotes, customers, accounts, stock, tools |
+| Owner | Everything |
+| Manager | Everything except team logins and AI access |
+| Designer | Orders, proofs, quotes, customers, production, calculators |
+| Operator | Orders, production, stock, calculators; does not see costs |
+| Accounts | Orders, quotes, customers, money, stock, calculators |
 
 ## Stack
 
-Next.js 14 (App Router, server actions), PostgreSQL 16, Prisma 7 (driver adapter), Tailwind, Razorpay,
-Docker. Type: Figtree. Colours come from the logo. Uploaded files live in a Docker volume and are served through `/api/files/<id>` with access checks.
+Next.js 14 (App Router, server actions), PostgreSQL 16, Prisma 7, Tailwind, three.js, Razorpay, Docker. Type: Figtree,
+with Lora, Great Vibes and Noto Serif Tamil for engraving. Uploaded files live in a Docker volume and are served
+through `/api/files/<id>` with access checks: product photos are public, artwork and customers' photos are not.
 
 ## Run locally
 
 ```bash
-cp .env.example .env            # set DATABASE_URL, AUTH_SECRET; PAYMENTS_DEMO="1" to test without Razorpay
+cp .env.example .env            # set DATABASE_URL, AUTH_SECRET; PAYMENTS_DEMO="1" to test without real payments
 npm install
 npx prisma migrate deploy
 SEED_DEMO=1 npx tsx prisma/seed.ts   # owner login from OWNER_EMAIL/OWNER_PASSWORD + optional demo data
 npm run dev
+npm test                             # needs the database; checks prices, GST and the order rules
 ```
 
-Demo staff (only with `SEED_DEMO=1`): manager@, designer@, operator@, accounts@paconia.in — password `Demo@12345`.
+Demo staff (only with `SEED_DEMO=1`): manager@, designer@, operator@, accounts@paconia.in, password `Demo@12345`.
 
 ## Deploy
 
-See [DEPLOY.md](DEPLOY.md). One command on the VPS: `bash deploy/bootstrap.sh <domain> <email>`.
+See [DEPLOY.md](DEPLOY.md). First time: `bash deploy/bootstrap.sh <domain> <email>`. Updates: `./deploy/deploy.sh`.

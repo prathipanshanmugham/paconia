@@ -1,7 +1,16 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { framedBox } from './mockup';
+import { framedBox, framedPoints } from './mockup';
+
+/** The room every product reflects: pale walls, a large soft light overhead, a tall window on the left, a dim fill on the right. No small hard lamps, so glossy covers never burn out. */
+function studioRoom() {
+  const s = new THREE.Scene(), glow = (v: number, tint = '#ffffff') => new THREE.MeshBasicMaterial({ color: new THREE.Color(tint).multiplyScalar(v), side: THREE.DoubleSide });
+  const wall = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 0.64, 0.67), side: THREE.BackSide }), roof = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.8, 0.83, 0.85), side: THREE.BackSide }), ground = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.72, 0.74, 0.75), side: THREE.BackSide });
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), [wall, wall, roof, ground, wall, wall]));
+  const put = (w: number, h: number, x: number, y: number, z: number, m: THREE.Material) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.position.set(x, y, z); p.lookAt(0, 0, 0); s.add(p); };
+  put(11, 9, 0, 5.8, 1.5, glow(4.6, '#fffaf2')); put(5, 8, -9.6, 1.6, 2.5, glow(3.4, '#f4faff')); put(3, 8, 9.6, 1.2, 1, glow(1.7)); put(12, 1.6, 0, 3.6, 9.6, glow(2.4)); put(6, 5, 2, 0.5, -9.6, glow(1.3));
+  return s;
+}
 
 /** A small photo studio: renderer, soft environment light, a key light with soft shadows, and a shadow-catching floor. */
 export class Stage {
@@ -26,19 +35,19 @@ export class Stage {
   constructor(public host: HTMLElement, opts: { interactive?: boolean; preserve?: boolean } = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: !!opts.preserve, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.toneMapping = THREE.AgXToneMapping; this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = 0.94; // keeps print and photo colours true
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.VSMShadowMap;
     this.renderer.domElement.style.width = '100%'; this.renderer.domElement.style.height = '100%'; this.renderer.domElement.style.display = 'block';
     host.appendChild(this.renderer.domElement);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+    const room = studioRoom(); this.scene.environment = pmrem.fromScene(room, 0.02).texture; dispose(room); pmrem.dispose();
     this.scene.environmentIntensity = 0.7;
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#d8d2c8', 0.35));
     this.key = new THREE.DirectionalLight('#fff6ea', 2.3);
-    this.key.castShadow = true; this.key.shadow.mapSize.set(1024, 1024); this.key.shadow.radius = 14; this.key.shadow.blurSamples = 24; this.key.shadow.bias = -0.0006;
+    this.key.castShadow = true; this.key.shadow.mapSize.set(1024, 1024); this.key.shadow.radius = 26; this.key.shadow.blurSamples = 25; this.key.shadow.bias = -0.0006;
     this.scene.add(this.key, this.key.target);
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.22 }));
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.17, color: '#10262f' }));
     this.floor.rotation.x = -Math.PI / 2; this.floor.receiveShadow = true; this.scene.add(this.floor);
     this.scene.add(this.content);
     if (opts.interactive) {
@@ -69,8 +78,7 @@ export class Stage {
     const box = framedBox(this.content);
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3()), r = Math.max(size.length() / 2, 0.5);
-    const corners: THREE.Vector3[] = [];
-    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+    const corners = framedPoints(this.content);
     this.target = box.getCenter(new THREE.Vector3());
     this.view.distance = r * 3;
     const right = new THREE.Vector3(), up = new THREE.Vector3(), fwd = new THREE.Vector3();
@@ -95,6 +103,7 @@ export class Stage {
     const { azimuth: a, elevation: e, distance: d } = this.view;
     this.camera.position.set(this.target.x + d * Math.cos(e) * Math.sin(a), this.target.y + d * Math.sin(e), this.target.z + d * Math.cos(e) * Math.cos(a));
     this.camera.lookAt(this.target);
+    if (Math.abs(this.camera.near / (d * 0.08) - 1) > 0.2) { this.camera.near = d * 0.08; this.camera.far = d * 40; this.camera.updateProjectionMatrix(); } // tight range, so thin layers do not flicker
     this.dirty = true;
   }
 

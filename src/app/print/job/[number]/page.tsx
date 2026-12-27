@@ -1,69 +1,44 @@
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { db } from '@/lib/db';
 import { requireStaff } from '@/lib/auth';
-import { STAGE_LABEL, routeOf } from '@/lib/orders';
-import { dateFmt, dateTime, qtyFmt } from '@/lib/format';
+import { FULFIL_LABEL, STAGE_LABEL, routeOf } from '@/lib/flow';
+import { dateFmt, dateTime, qtyFmt, units } from '@/lib/format';
 import { fileUrl } from '@/lib/files';
-import PrintButton from '@/components/PrintButton';
-import { FINISH_LABEL, type Spec } from '@/lib/pricing';
+import { wordsOf, type Estimate, type ProductConfig, type Spec } from '@/lib/pricing';
+import { frameLayout } from '@/lib/frames';
+import { siteUrl } from '@/lib/links';
+import { Desk, Qr } from '@/components/Paper';
+import FrameArt from '@/components/FrameArt';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job tickets', robots: { index: false } };
-
 export default async function JobTickets({ params }: { params: { number: string } }) {
   await requireStaff('production');
-  const o = await db.order.findUnique({
-    where: { number: params.number },
-    include: { customer: true, items: { include: { job: { include: { machine: true } } } }, proofs: { where: { status: 'APPROVED' }, orderBy: { version: 'desc' }, take: 1, include: { file: true } }, files: { where: { kind: 'ARTWORK' } } },
-  });
+  const o = await db.order.findUnique({ where: { number: params.number }, include: { customer: true, items: { orderBy: { sort: 'asc' }, include: { product: true, artwork: { where: { kind: 'ARTWORK' } }, job: { include: { machine: true } } } }, proofs: { where: { status: 'APPROVED' }, orderBy: { version: 'desc' }, take: 1, include: { file: true } }, files: { where: { kind: 'ARTWORK', orderItemId: null } } } });
   if (!o) notFound();
-  const mats = await db.material.findMany({ select: { code: true, name: true, uom: true } });
-  const matName = (c: string) => mats.find((m) => m.code === c);
-  const proof = o.proofs[0];
+  const mats = await db.material.findMany({ select: { code: true, name: true, uom: true } }), mat = (c: string) => mats.find((m) => m.code === c), proof = o.proofs[0];
+  const Row = ({ k, children }: { k: string; children: React.ReactNode }) => <tr className="border-b border-line align-top"><th className="w-36 py-2 pr-4 text-left font-semibold text-ink-soft">{k}</th><td className="py-2">{children}</td></tr>;
   return (
-    <div className="min-h-screen bg-mist py-6 print:bg-white print:py-0">
-      <div className="no-print mx-auto mb-4 flex max-w-[210mm] items-center justify-between px-2"><Link href={`/desk/orders/${o.number}`} className="text-sm text-ink-soft hover:text-ink">← Order {o.number}</Link><PrintButton label="Print tickets" /></div>
+    <Desk back={{ href: `/desk/orders/${o.number}`, label: `Back to ${o.number}` }} button="Print tickets">
       {o.items.map((it) => {
-        const j = it.job;
-        if (!j) return null;
-        const spec = (it.spec || {}) as Partial<Spec>;
-        const est = (it.estimate || {}) as { materials?: { code: string; qty: number }[]; minutes?: number };
+        const j = it.job; if (!j) return null;
+        const est = (it.estimate || {}) as Estimate, cfg = it.product?.config as unknown as ProductConfig | undefined, sp = it.spec as unknown as Spec | null, size = cfg?.frame && sp && sp.size !== 'custom' ? cfg.sizes[sp.size] : null, lay = size ? frameLayout(cfg!.frame!, size, sp!) : null;
         return (
-          <article key={it.id} className="print-sheet mx-auto mb-6 max-w-[210mm] break-after-page bg-white p-8 text-[13px] shadow-card print:mb-0 print:shadow-none">
-            <header className="flex items-start justify-between border-b-2 border-ink pb-3">
-              <div><p className="text-xs uppercase tracking-[0.2em] text-ink-faint">Paconia job ticket</p><h1 className="mono text-3xl font-bold">{j.number}</h1><p className="mono">Order {o.number}</p></div>
-              <div className="text-right">{j.rush && <p className="mb-1 inline-block rounded bg-ink px-2 py-0.5 text-sm font-bold text-white">RUSH</p>}<p className="text-ink-soft">Due</p><p className="text-xl font-bold">{dateFmt(j.dueDate)}</p></div>
-            </header>
-            <section className="grid grid-cols-2 gap-6 py-4">
-              <div><p className="text-xs uppercase text-ink-faint">Customer</p><p className="text-lg font-semibold">{o.customer.company || o.customer.name}</p><p>{o.customer.phone}</p><p className="mt-2 text-xs uppercase text-ink-faint">Delivery</p><p>{o.fulfilment === 'PICKUP' ? 'Pickup at studio' : `Courier · ${o.shipCity || ''} ${o.shipPincode || ''}`}</p></div>
-              <div><p className="text-xs uppercase text-ink-faint">Product</p><p className="text-lg font-semibold">{it.name}</p><p className="text-2xl font-bold">{qtyFmt(it.qty)} pcs</p></div>
-            </section>
-            <table className="w-full border-collapse text-left"><tbody>
-              {[
-                ['Specification', it.summary],
-                ['Size', spec.size === 'custom' ? `Custom ${spec.w} × ${spec.h}${spec.d ? ` × ${spec.d}` : ''} mm` : it.summary.split(' · ')[0]],
-                ['Material', spec.material ? (matName(spec.material)?.name || spec.material) : '—'],
-                ['Finish', spec.finish ? FINISH_LABEL[spec.finish] || spec.finish : '—'],
-                ...(spec.sides ? [['Print sides', spec.sides === 2 ? 'Both sides' : 'One side']] : []),
-                ...(j.sheets ? [['Sheets', `${j.sheets} SRA3 sheets · ${j.ups} up (incl. setup and waste)`]] : []),
-                ...(est.minutes ? [['Laser time', `about ${Math.ceil(est.minutes)} min`]] : []),
-              ].map(([k, v]) => <tr key={k} className="border-b border-line"><th className="w-40 py-2 pr-4 align-top font-medium text-ink-soft">{k}</th><td className="py-2">{v}</td></tr>)}
-            </tbody></table>
-            <section className="mt-5 grid grid-cols-2 gap-6">
-              <div><p className="mb-2 text-xs uppercase text-ink-faint">Route</p><ol className="space-y-2">{routeOf(it.estimate).filter((s) => s !== 'PREPRESS').map((s) => <li key={s} className="flex items-center gap-3"><span className="h-5 w-5 border-2 border-ink" /><span className="font-medium">{STAGE_LABEL[s]}</span><span className="flex-1 border-b border-dotted border-ink-faint" /><span className="text-xs text-ink-faint">sign / time</span></li>)}</ol></div>
-              <div><p className="mb-2 text-xs uppercase text-ink-faint">Materials to issue</p><ul className="space-y-1">{(est.materials || []).map((m) => <li key={m.code} className="flex justify-between gap-3"><span>{matName(m.code)?.name || m.code}</span><span className="num">{qtyFmt(m.qty, 2)} {matName(m.code)?.uom}</span></li>)}</ul>{j.materialsIssued && <p className="mt-2 text-xs text-leaf-700">Issued from stock</p>}</div>
-            </section>
-            <section className="mt-5 grid grid-cols-[1fr_200px] gap-6 border-t border-line pt-4">
-              <div><p className="text-xs uppercase text-ink-faint">Artwork files</p><ul className="mt-1 text-xs">{o.files.filter((f) => !f.orderItemId || f.orderItemId === it.id).map((f) => <li key={f.id}>{f.name}</li>)}</ul>
-                {o.notes && <><p className="mt-3 text-xs uppercase text-ink-faint">Customer note</p><p>{o.notes}</p></>}
-                {o.internalNotes && <><p className="mt-3 text-xs uppercase text-ink-faint">Team note</p><p>{o.internalNotes}</p></>}</div>
-              {proof?.file && /^image\//.test(proof.file.mime) && <div><p className="text-xs uppercase text-ink-faint">Approved proof v{proof.version}</p>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={fileUrl(proof.file.id)} alt="Approved proof" className="mt-1 w-full border border-line" /></div>}
-            </section>
-            <p className="mt-6 text-[10px] text-ink-faint">Printed {dateTime(new Date())}</p>
+          <article key={it.id} className="print-sheet mx-auto mb-6 max-w-[210mm] break-after-page bg-white p-6 text-[14px] shadow-card sm:p-9 print:mb-0 print:p-0">
+            <header className="flex items-start justify-between gap-4 border-b-2 border-ink pb-4"><div><h1 className="num text-4xl font-bold">{j.number}</h1><p className="num mt-1 text-ink-soft">Order {o.number}, {o.customer.company || o.customer.name}</p></div><div className="flex items-start gap-4"><div className="text-right">{j.rush && <p className="mb-1 inline-block bg-ink px-3 py-1 text-base font-bold text-white">URGENT</p>}<p className="text-ink-soft">Ready by</p><p className="text-xl font-bold">{j.dueDate ? dateFmt(j.dueDate) : 'Not set'}</p></div><Qr value={`${siteUrl()}/desk/orders/${o.number}`} label="Open this order in the Desk" className="h-20 w-20" /></div></header>
+            <div className="mt-5 grid grid-cols-[1fr_230px] gap-6">
+              <div><p className="text-2xl font-bold">{(j.reprintQty || it.qty).toLocaleString('en-IN')} {it.name}</p>{j.reprintQty > 0 && <p className="mt-1 font-semibold">Making again, {j.reprintQty} of {it.qty}</p>}
+                <table className="mt-3 w-full"><tbody><Row k="Details">{it.summary}</Row>{!lay && sp && cfg?.text && wordsOf(sp) && <Row k="Words"><b className="text-lg">{wordsOf(sp)}</b></Row>}{it.note && <Row k="Note"><b>{it.note}</b></Row>}
+                  {lay && <><Row k="Frame size">{lay.outer.w} × {lay.outer.h} mm outside</Row><Row k="Photo">{lay.photo.w} × {lay.photo.h} mm{lay.n > 1 ? `, ${lay.n} photos` : ''}, print with 3 mm extra on each side</Row>{lay.text && <Row k="Engrave"><b className="text-lg">{lay.text.lines.join(' / ')}</b></Row>}</>}
+                  {!!est.sheets && (routeOf(it.estimate).includes('PRINT') ? <Row k="Print">{est.sheets} SRA3 sheet{est.sheets > 1 ? 's' : ''}{est.ups && !lay ? `, ${est.ups} on each` : ''}{est.white ? ', with white' : ''}. Test and spare sheets are included.</Row> : <Row k="Cut from">{est.sheets} sheet{est.sheets > 1 ? 's' : ''}{est.sheet ? ` of ${est.sheet.w} × ${est.sheet.h} mm` : ''}{est.ups ? `, up to ${est.ups} on each` : ''}</Row>)}{!!est.minutes && <Row k="Laser">About {Math.ceil(est.minutes)} minutes</Row>}<Row k="Goes by">{FULFIL_LABEL[o.fulfilment]}{o.fulfilment === 'COURIER' ? `, ${[o.shipCity, o.shipPincode].filter(Boolean).join(' ')}` : ''}</Row></tbody></table></div>
+              <div>{size && cfg?.frame ? <FrameArt cfg={cfg.frame} size={size} spec={sp!} material={sp!.material} src={fileUrl} id={`t${it.id}`} className="w-full" /> : proof?.file && /^image\//.test(proof.file.mime) ? <><p className="mb-1 text-xs text-ink-faint">Approved proof {proof.version}</p>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={fileUrl(proof.file.id)} alt="Approved proof" className="w-full border border-line" /></> : null}</div>
+            </div>
+            <div className="mt-6 grid grid-cols-2 gap-8"><div><p className="mb-2 font-bold">Steps</p><ol className="space-y-3">{routeOf(it.estimate).filter((x) => x !== 'PREPRESS').map((x) => <li key={x} className="flex items-center gap-3"><span className="h-5 w-5 shrink-0 border-2 border-ink" /><span className="w-16 font-semibold">{STAGE_LABEL[x]}</span><span className="flex-1 border-b border-ink-faint pt-4" /></li>)}</ol></div><div><p className="mb-2 font-bold">Take from stock</p><ul>{(est.materials || []).map((m) => <li key={m.code} className="num flex justify-between gap-3 border-b border-line py-1.5"><span>{mat(m.code)?.name || m.code}</span><b>{qtyFmt(m.qty, m.qty < 0.1 ? 3 : 2)} {units(m.qty, mat(m.code)?.uom)}</b></li>)}</ul></div></div>
+            {(it.artwork.length > 0 || o.files.length > 0 || o.notes || o.internalNotes) && <div className="mt-6 grid grid-cols-2 gap-8 text-[13px]"><div>{(it.artwork.length > 0 || o.files.length > 0) && <><p className="font-bold">Files</p>{[...it.artwork, ...o.files].map((f) => <p key={f.id} className="truncate">{f.name}</p>)}</>}</div><div>{o.notes && <><p className="font-bold">From the customer</p><p>{o.notes}</p></>}{o.internalNotes && <><p className="mt-2 font-bold">Team note</p><p>{o.internalNotes}</p></>}</div></div>}
+            <p className="mt-6 text-[11px] text-ink-faint">Printed {dateTime(new Date())}</p>
           </article>
         );
       })}
-    </div>
+    </Desk>
   );
 }
